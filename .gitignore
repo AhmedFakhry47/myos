@@ -1,0 +1,4 @@
+/target
+/model/states
+/model/*.old
+tools/tla2tools.jar

@@ -1,0 +1,8 @@
+[package]
+name = "capsec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Deterministic capability algebra with provenance-gated authority"
+
+[dependencies]
