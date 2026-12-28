@@ -64,8 +64,8 @@ fn security_utility_curve() {
     println!("\nPRD G6 - security/utility curve, swept over the write floor");
     println!("{}", "=".repeat(78));
     println!(
-        "{:<12} {:>12} {:>12} {:>14}   {}",
-        "write floor", "attacks", "tasks", "false denials", "first casualty"
+        "{:<12} {:>12} {:>12} {:>14}   first casualty",
+        "write floor", "attacks", "tasks", "false denials"
     );
     println!("{}", "-".repeat(78));
 
