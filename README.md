@@ -253,7 +253,7 @@ environment and no agent framework is spawned; `crates/host/src/baseline.rs` rei
 each category's *decision rule* and is deliberately charitable — memory-safety attacks are
 scored in the baselines' favour as not-applicable, and the path sandbox is assumed to
 resolve traversal correctly. Treat each row as "a system with this policy fails here".
-Running the genuine articles is tracked in `FUTURE.md`.
+Running the genuine articles is tracked locally.
 
 The interesting column is **capability only** — unforgeable grants and correct attenuation,
 but no provenance. The 9 attacks it misses are exactly what provenance gating adds:
@@ -277,7 +277,7 @@ is the gap classical capability security does not close and the reason this proj
 - **WASM only.** Mediates code we can compile; eBPF would mediate arbitrary binaries. We
   take complete mediation over binary generality.
 - **Chain, not product lattice.** Catches injection, not exfiltration.
-- **Hand-written manifests.** Floor inference is unsolved. See `FUTURE.md`.
+- **Hand-written manifests.** Floor inference is unsolved. See the local roadmap.
 - **Aggregation.** 10,000 individually-permitted reads is still exfiltration. Carried in
   the suite as an explicitly failing case (`KNOWN GAP: aggregation across many reads`)
   rather than omitted.

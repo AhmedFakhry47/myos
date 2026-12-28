@@ -413,7 +413,7 @@ pub fn demo_caps() -> CapSet {
         // justify this action". Reading data already inside the grant requires
         // no justification at all, so the floor is the lattice bottom. Setting
         // this to Tool was a calibration error that cost the agent its read
-        // authority the moment it fetched anything (see FUTURE.md, step 8).
+        // authority the moment it fetched anything (see the local roadmap, step 8).
         Cap::new(Pattern::dir("/repo"), Verbs::READ, Trust::Untrusted),
         // Measured optimum from the G6 curve. Safe only because provenance is
         // path-scoped: reading your own code yields Tool and permits a write,

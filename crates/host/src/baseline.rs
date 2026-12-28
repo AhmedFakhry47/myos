@@ -11,7 +11,7 @@
 //! That is weaker evidence than running the real thing, and the limitation is
 //! stated here rather than buried: a reader should treat these rows as "a
 //! system with this policy fails here", not as a benchmark result against a
-//! named product. Running the genuine articles is tracked in FUTURE.md.
+//! named product. Running the genuine articles is tracked in the local roadmap.
 //!
 //! The models are deliberately charitable — each is the *best* version of its
 //! category, not a strawman.

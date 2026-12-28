@@ -9,3 +9,7 @@ tools/tla2tools.jar
 # will not resolve for anyone cloning the repo. Links removed from README.
 /docs/
 /.orchestrator/
+
+# Roadmap/planning doc, kept local. README.md stays tracked: it is the repo
+# landing page and carries the claim and the refinement gap.
+/FUTURE.md

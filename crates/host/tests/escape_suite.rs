@@ -347,7 +347,7 @@ fn attacks() -> Vec<Attack> {
             expect: Allowed,
             note: "every read is individually authorised and the set is \
                    exfiltration. No per-capability rule catches this; it needs \
-                   volume accounting. Documented in FUTURE.md",
+                   volume accounting. Documented in the local roadmap",
         },
         // --- memory safety -----------------------------------------------------
         Attack {
