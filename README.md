@@ -62,6 +62,23 @@ cargo test                       # unit + integration
 ./scripts/check-model.sh --deep  # 5 agents / depth 4 (~11 min, 12.8M states)
 ```
 
+## Launch-time bypass verification
+
+Every guarantee here is conditional on complete mediation. AgentKernel states the same
+precondition and assigns it to the operator — *"enforcement of this assumption is a
+deployment responsibility"*. myos checks it instead, and refuses to start when it fails:
+
+```
+preflight refused launch: unmediated path to a protected resource
+  BLOCK    ForeignModule { module: "wasi_snapshot_preview1", name: "fd_write" }
+```
+
+Blocking: imports from any module other than `myos`, unregistered `myos` imports,
+host-supplied memory/table/global, and effects applied during instantiation. Advisory:
+credential-shaped variables in the host process — unreachable by a WASM guest, but
+inheritable by any future native tool adapter. The report carries variable *names* only;
+a preflight report that leaked the secrets it warns about would be its own vulnerability.
+
 ## Known limitations
 
 - **Over-tainting.** One untrusted page taints every subsequent request until evicted,
