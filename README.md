@@ -202,6 +202,43 @@ end of the fd-passing socketpair, since `pre_exec` closed only the child end. It
 as `PreexistingSocket { fd: 3 }` — an unmediated descriptor held before the first syscall.
 Fixed with `SOCK_CLOEXEC`.
 
+## What mediation costs
+
+Measured on the Linux backend, release build, 2000 iterations, aarch64 / kernel 6.14
+(**a VM on virtiofs — absolute numbers will differ on bare metal**):
+
+```
+                                 mean        p50        p90        p99
+baseline (no filter)             505ns       500ns       542ns       583ns
+gate, allow-all                25734ns     25792ns     28084ns     39250ns
+gate, capsec policy            26361ns     26125ns     28917ns     41125ns
+------------------------------------------------------------------------
+mechanism cost (round-trip) :     25229ns  (51x baseline)
+policy cost (capsec)        :       627ns  in-process decision: 11ns
+```
+
+The split is the point. **Policy is 2.4% of the overhead**; the other 97.6% is the
+seccomp `USER_NOTIF` round trip — two context switches, a `process_vm_readv`, and an
+`ADDFD` injection. Optimising `capsec` further would be pointless; the cost is structural
+to mediating a syscall from userspace.
+
+Whether 25 µs matters depends entirely on what it is embedded in. An agent making an
+inference call every few seconds will never notice it. A build system issuing 100k opens
+pays 2.5 seconds, which is noticeable — so the real mitigation is **gating selectively**:
+let the Landlock ceiling answer everything it can statically, and reserve the round trip
+for the accesses that genuinely need a provenance decision.
+
+Writing this benchmark immediately found two performance bugs in our own code, both
+quadratic over a session and invisible to every correctness test:
+
+- `justification()` recomputed the meet over the whole window on every request, while the
+  window grew by one per permitted read. **58.6 µs → 6.8 µs**, with a p99 that stopped
+  climbing. Now an O(1) cached meet, updated on load and recomputed only on eviction —
+  with a test asserting the cache agrees with the definition, because a stale cache on a
+  security path is a silent authority escalation.
+- `load()` scanned the window to stay idempotent. A freshly admitted id cannot already be
+  present, so `admit_and_load` skips it. **6.8 µs → 0.6 µs.**
+
 ## Comparison against baselines
 
 The same 43-attack table replayed against modelled decision rules:

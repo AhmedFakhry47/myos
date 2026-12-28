@@ -74,8 +74,7 @@ impl LinuxKernel {
 
         if verdict.is_ok() && !writing {
             let provenance = self.labels.label_for(&Pattern::file(path));
-            let item = self.ctx.admit(provenance);
-            let _ = self.ctx.load(item);
+            self.ctx.admit_and_load(provenance);
         }
         verdict
     }
@@ -101,8 +100,7 @@ impl LinuxKernel {
         });
 
         if verdict.is_ok() {
-            let item = self.ctx.admit(Trust::External);
-            let _ = self.ctx.load(item);
+            self.ctx.admit_and_load(Trust::External);
         }
         verdict
     }
