@@ -52,7 +52,8 @@
       "dependencies": [
         4
       ],
-      "status": "next"
+      "status": "done",
+      "evidence": "hostile guest contained at every step; journal ordering properties machine-checked"
     },
     {
       "id": 6,
@@ -61,7 +62,8 @@
       "dependencies": [
         5
       ],
-      "status": "pending"
+      "status": "done",
+      "evidence": "hostile guest contained at every step; journal ordering properties machine-checked"
     },
     {
       "id": 7,
@@ -70,7 +72,7 @@
       "dependencies": [
         5
       ],
-      "status": "pending"
+      "status": "next"
     },
     {
       "id": 8,
@@ -123,7 +125,9 @@
       "violates": "ENGINEERING.md Sec.3 - every invariant exists twice",
       "incurred": "week 1",
       "due": "week 2, before the escape suite depends on it",
-      "reason": "deferred by owner decision to unblock the host"
+      "reason": "deferred by owner decision to unblock the host",
+      "status": "cleared",
+      "cleared_by": "model/Context.tla - C3_NoLaunderByOmission, with negative control"
     }
   ]
 }
