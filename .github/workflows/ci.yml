@@ -82,8 +82,12 @@ jobs:
 
       # ceiling.rs asserts on real EACCES from real processes, so a pass here
       # means kernel-enforced attenuation, not a mocked policy decision.
-      - name: test landlock ceiling
-        run: cargo test -p host-linux -- --nocapture
+      # ceiling.rs asserts real EACCES from real processes; gate.rs supervises a
+      # real binary through seccomp USER_NOTIF. A pass means kernel-enforced
+      # policy, not a mocked decision. Single-threaded: the supervisor loop is
+      # blocking and the tests fork children.
+      - name: test landlock ceiling + seccomp gate
+        run: cargo test -p host-linux -- --nocapture --test-threads=1
 
   model:
     runs-on: ubuntu-latest
