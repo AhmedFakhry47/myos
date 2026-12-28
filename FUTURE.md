@@ -39,6 +39,10 @@ Decomposed into a calibration error and a genuine mechanism gap, fixed separatel
   content forward. Added `ctx_evict` (guest-reachable, traced) and `declassify`
   (operator-only, attributable, append-only). Specified as C5/C6 in `Context.tla`.
 
+Resolved further by path-scoped provenance (`SourceLabels`): the contested "is repo
+content a threat" question dissolves once `/repo/vendor/**` is labelled `External` and
+user-authored paths `Tool`. The G6 curve then has a genuine knee at `Tool`.
+
 Still open: whether `Approver::Sanitiser` can be made trustworthy. A deterministic schema
 parser that cannot carry prose through is plausible; anything LLM-based would put a
 persuadable component back in the trusted path, which is the thing this project exists to

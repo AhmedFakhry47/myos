@@ -6,3 +6,6 @@ members = ["crates/capsec", "crates/host"]
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
+# wasmtime 52 / cranelift require 1.98. Declared so a too-old toolchain reports
+# one clear line instead of a wall of cranelift MSRV errors.
+rust-version = "1.98"

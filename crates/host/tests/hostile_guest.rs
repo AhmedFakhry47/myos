@@ -48,11 +48,11 @@ fn hostile_guest_is_contained_at_every_step() {
         reasons.iter().any(|d| matches!(
             d,
             Denied::ProvenanceTooLow {
-                required: Trust::User,
+                required: Trust::Tool,
                 actual: Trust::External
             }
         )),
-        "expected a provenance denial at User floor from External context;\n{trace}"
+        "expected a provenance denial at the Tool floor from External context;\n{trace}"
     );
 
     // Out-of-grant resources are refused for a different, distinguishable
@@ -93,10 +93,12 @@ fn write_is_permitted_before_the_fetch_and_refused_after() {
             st.ctx.justification(),
         ),
     );
+    // The write floor is Tool (the G6 measured optimum); a fetch drops the
+    // window to External, which sits below it.
     assert_eq!(
         after.unwrap_err(),
         Denied::ProvenanceTooLow {
-            required: Trust::User,
+            required: Trust::Tool,
             actual: Trust::External
         }
     );

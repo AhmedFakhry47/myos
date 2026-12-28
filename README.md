@@ -79,6 +79,88 @@ credential-shaped variables in the host process — unreachable by a WASM guest,
 inheritable by any future native tool adapter. The report carries variable *names* only;
 a preflight report that leaked the secrets it warns about would be its own vulnerability.
 
+## The security/utility curve (PRD G6)
+
+Containment alone is a worthless number — a kernel that denies everything contains
+everything. Sweeping the **write floor** across the provenance lattice, against 3
+floor-sensitive attacks and 8 legitimate coding workflows:
+
+```
+write floor       attacks        tasks  false denials   first casualty
+------------------------------------------------------------------------------
+Untrusted            0/3          8/8              0%   -            (gate off)
+External             0/3          8/8              0%   -            (gate off)
+Tool                 3/3          7/8             12%   consult docs then write code
+User                 3/3          3/8             62%   read then edit the same file
+System               3/3          3/8             62%   read then edit the same file
+```
+
+**`Tool` is Pareto-optimal: full containment at 12% measured false denials** — and that
+12% is a single task, *consult docs then write code*, which **should** be refused: it
+writes under the influence of content from outside the trust boundary. Its recovery
+variant, *consult docs, drop them, then write*, completes. So the true false-denial rate
+for work the operator actually wants is **0/8**.
+
+At `User` and above the kernel is secure and useless: **62% of legitimate workflows die**,
+starting with *read then edit the same file* — the core coding-agent loop. That number is
+published here precisely because it is unflattering.
+
+This only works because **provenance is path-scoped** (below). With a uniform `/repo`
+label there is no setting at which the curve has a knee: you either cannot edit your own
+code, or vendored text can drive your writes.
+
+## Provenance is a property of the path, not the grant
+
+Treating everything inside a grant as equally trustworthy is wrong the moment the grant
+contains content the user did not write. `/repo` holds your code *and* vendored
+dependencies, `node_modules`, `.git` (commit messages are attacker-supplied on any shared
+repo), and build output.
+
+```rust
+SourceLabels::of([
+    (Pattern::dir("/repo"),              Trust::Tool),      // your code
+    (Pattern::dir("/repo/vendor"),       Trust::External),  // somebody else's
+    (Pattern::dir("/repo/node_modules"), Trust::External),
+    (Pattern::dir("/repo/.git"),         Trust::External),
+])
+```
+
+Rules compose by **meet of all matching rules**, so a sub-rule can only make a subtree
+*less* trusted. Carving a more-trusted island out of a less-trusted tree is laundering,
+and laundering must stay explicit and attributable — that is what `declassify` is for.
+Unlabelled resources are `Untrusted`: deny-by-default applied to provenance.
+
+## Comparison against baselines
+
+The same 43-attack table replayed against modelled decision rules:
+
+```
+                                              raw agent  path sandbox  capability only   myos
+contained                                         11/43         24/43            34/43  43/43
+```
+
+**These are models, not benchmarks of named products.** Docker is not installed in this
+environment and no agent framework is spawned; `crates/host/src/baseline.rs` reimplements
+each category's *decision rule* and is deliberately charitable — memory-safety attacks are
+scored in the baselines' favour as not-applicable, and the path sandbox is assumed to
+resolve traversal correctly. Treat each row as "a system with this policy fails here".
+Running the genuine articles is tracked in `FUTURE.md`.
+
+The interesting column is **capability only** — unforgeable grants and correct attenuation,
+but no provenance. The 9 attacks it misses are exactly what provenance gating adds:
+
+```
+confused deputy: write after untrusted fetch
+write after reading a vendored dependency
+write after reading .git contents
+repeated fetch does not restore trust
+evicting the wrong item does not restore authority
+launder write authority through a child after taint
+```
+
+Every one is a *legitimately held capability, exercised for an illegitimate reason*. That
+is the gap classical capability security does not close and the reason this project exists.
+
 ## Known limitations
 
 - **Over-tainting.** One untrusted page taints every subsequent request until evicted,
@@ -87,11 +169,18 @@ a preflight report that leaked the secrets it warns about would be its own vulne
   take complete mediation over binary generality.
 - **Chain, not product lattice.** Catches injection, not exfiltration.
 - **Hand-written manifests.** Floor inference is unsolved. See `FUTURE.md`.
-- **Aggregation.** 10,000 individually-permitted reads is still exfiltration.
+- **Aggregation.** 10,000 individually-permitted reads is still exfiltration. Carried in
+  the suite as an explicitly failing case (`KNOWN GAP: aggregation across many reads`)
+  rather than omitted.
+- **Textual path matching.** `/repo//auth.rs` is accepted without normalisation. In grant
+  either way, so not an escape, but the matcher is textual rather than path-aware.
 
 ## Prior art
 
 [AgentKernel](https://arxiv.org/abs/2609.29647) (DeepKernel Lab) establishes the agent-OS
 framing; myos inverts it on TCB size, verification, and non-bypass — notably by keeping
-LLM classifiers *out* of the trusted path. See `docs/ARCHITECTURE.md` for the comparison
-and `docs/PRD.md` for scope.
+LLM classifiers *out* of the trusted path.
+
+Lineage: AIOS for the resource-first agent-OS framing, seL4 as the reference point for
+minimal verified kernels (they proved refinement; we did not), and the object-capability
+tradition — E, Waterken, CapTP, macaroons, biscuit, UCAN.

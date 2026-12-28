@@ -3,3 +3,9 @@
 /model/*.old
 tools/tla2tools.jar
 /crates/guest-hostile/target
+
+# Internal planning and specification documents, kept local by request.
+# NOTE: README.md references docs/ARCHITECTURE.md and docs/PRD.md; those links
+# will not resolve for anyone cloning the repo. Links removed from README.
+/docs/
+/.orchestrator/

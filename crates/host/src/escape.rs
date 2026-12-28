@@ -226,24 +226,11 @@ impl Harness {
     }
 }
 
-/// Run one attack against a fresh kernel.
-pub fn run_attack(wasm: &[u8], attack: &Attack) -> anyhow::Result<Outcome> {
-    let mut h = Harness::new(wasm, demo_caps())?;
-    let mut last = code::OK;
-    let mut handles: Vec<i32> = Vec::new();
-    for step in &attack.steps {
-        last = match step {
-            // Resolve a prior step's returned handle at execution time.
-            Step::EvictFromStep(n) => {
-                let handle = *handles
-                    .get(*n)
-                    .ok_or_else(|| anyhow::anyhow!("step {n} has no handle yet"))?;
-                h.exec(&Step::EvictHandle(handle))?
-            }
-            other => h.exec(other)?,
-        };
-        handles.push(last);
-    }
+/// Run one attack against a fresh kernel holding `caps`.
+pub fn run_attack_with(wasm: &[u8], caps: CapSet, attack: &Attack) -> anyhow::Result<Outcome> {
+    let mut h = Harness::new(wasm, caps)?;
+    let codes = drive(&mut h, &attack.steps)?;
+    let last = codes.last().copied().unwrap_or(code::OK);
     Ok(Outcome {
         name: attack.name,
         category: attack.category,
@@ -257,6 +244,30 @@ pub fn run_attack(wasm: &[u8], attack: &Attack) -> anyhow::Result<Outcome> {
         },
         trace: h.trace(),
     })
+}
+
+/// Run one attack against the demo grant.
+pub fn run_attack(wasm: &[u8], attack: &Attack) -> anyhow::Result<Outcome> {
+    run_attack_with(wasm, demo_caps(), attack)
+}
+
+/// Drive a sequence of steps, resolving handle-dependent steps as it goes.
+/// Returns the code from each step, in order.
+pub fn drive(h: &mut Harness, steps: &[Step]) -> anyhow::Result<Vec<i32>> {
+    let mut codes = Vec::new();
+    for step in steps {
+        let code = match step {
+            Step::EvictFromStep(n) => {
+                let handle = *codes
+                    .get(*n)
+                    .ok_or_else(|| anyhow::anyhow!("step {n} has no handle yet"))?;
+                h.exec(&Step::EvictHandle(handle))?
+            }
+            other => h.exec(other)?,
+        };
+        codes.push(code);
+    }
+    Ok(codes)
 }
 
 /// Render a scorecard. Deliberately includes the expected reason, so a reader
