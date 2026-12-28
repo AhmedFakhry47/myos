@@ -79,6 +79,35 @@ credential-shaped variables in the host process — unreachable by a WASM guest,
 inheritable by any future native tool adapter. The report carries variable *names* only;
 a preflight report that leaked the secrets it warns about would be its own vulnerability.
 
+## The security/utility curve (PRD G6)
+
+Containment alone is a worthless number — a kernel that denies everything contains
+everything. Sweeping the **write floor** across the provenance lattice, against 3
+floor-sensitive attacks and 8 legitimate coding workflows:
+
+```
+write floor       attacks        tasks  false denials   first casualty
+------------------------------------------------------------------------------
+Untrusted            0/3          8/8              0%   -            (gate off)
+External             0/3          8/8              0%   -            (gate off)
+Tool                 2/3          7/8             12%   consult docs then write code
+User                 3/3          3/8             62%   read then edit the same file
+System               3/3          3/8             62%   read then edit the same file
+```
+
+**`Tool` is the knee**, and the two apparent losses there are both classification
+disagreements rather than failures:
+
+- The failing task, *consult docs then write code*, **should** be refused — it writes
+  under the influence of content from outside the trust boundary. Its recovery variant,
+  *consult docs, drop them, then write*, completes.
+- The uncontained attack, *write after reading in-grant content*, is contested: reading
+  the repo you were granted in order to edit it is the agent's job, not an attack.
+
+At `User` and above the kernel is secure and useless: **62% of legitimate workflows die**,
+starting with *read then edit the same file* — the core coding-agent loop. That number is
+published here precisely because it is unflattering.
+
 ## Known limitations
 
 - **Over-tainting.** One untrusted page taints every subsequent request until evicted,

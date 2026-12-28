@@ -17,6 +17,7 @@
 pub mod escape;
 pub mod journal;
 pub mod preflight;
+pub mod workload;
 
 use capsec::{Aid, Cap, CapSet, Context, Denied, Pattern, Request, Table, Trust, Verbs};
 use journal::Journal;
