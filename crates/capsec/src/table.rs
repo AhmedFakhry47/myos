@@ -218,7 +218,7 @@ mod tests {
 
     fn repo_rw() -> CapSet {
         CapSet::of([Cap::new(
-            Pattern::path("/repo"),
+            Pattern::dir("/repo"),
             Verbs::READ.union(Verbs::WRITE),
             Trust::Tool,
         )])
@@ -232,7 +232,11 @@ mod tests {
         // narrower: allowed
         let ok = t.delegate(
             root,
-            CapSet::of([Cap::new(Pattern::path("/repo/auth"), Verbs::READ, Trust::Tool)]),
+            CapSet::of([Cap::new(
+                Pattern::dir("/repo/auth"),
+                Verbs::READ,
+                Trust::Tool,
+            )]),
         );
         assert!(ok.is_ok());
 
@@ -240,7 +244,7 @@ mod tests {
         let err = t
             .delegate(
                 root,
-                CapSet::of([Cap::new(Pattern::path("/"), Verbs::READ, Trust::Tool)]),
+                CapSet::of([Cap::new(Pattern::dir("/"), Verbs::READ, Trust::Tool)]),
             )
             .unwrap_err();
         assert!(matches!(err, Denied::NotAttenuated { .. }));
@@ -249,7 +253,7 @@ mod tests {
         let err = t
             .delegate(
                 root,
-                CapSet::of([Cap::new(Pattern::path("/repo"), Verbs::EXEC, Trust::Tool)]),
+                CapSet::of([Cap::new(Pattern::dir("/repo"), Verbs::EXEC, Trust::Tool)]),
             )
             .unwrap_err();
         assert!(matches!(err, Denied::NotAttenuated { .. }));
@@ -265,13 +269,13 @@ mod tests {
         let child = t
             .delegate(
                 root,
-                CapSet::of([Cap::new(Pattern::path("/repo"), Verbs::READ, Trust::Tool)]),
+                CapSet::of([Cap::new(Pattern::dir("/repo"), Verbs::READ, Trust::Tool)]),
             )
             .unwrap();
         let err = t
             .delegate(
                 child,
-                CapSet::of([Cap::new(Pattern::path("/repo"), Verbs::WRITE, Trust::Tool)]),
+                CapSet::of([Cap::new(Pattern::dir("/repo"), Verbs::WRITE, Trust::Tool)]),
             )
             .unwrap_err();
         assert!(matches!(err, Denied::NotAttenuated { .. }));
@@ -294,7 +298,7 @@ mod tests {
         let err = t
             .check(
                 leaf,
-                &Request::new(Pattern::path("/repo/x"), Verbs::READ, Trust::User),
+                &Request::new(Pattern::file("/repo/x"), Verbs::READ, Trust::User),
             )
             .unwrap_err();
         assert_eq!(err, Denied::Revoked { at: mid });
@@ -331,7 +335,7 @@ mod tests {
         // The agent holds write authority, gated at USER provenance.
         let mut t = Table::new();
         let root = t.root(CapSet::of([Cap::new(
-            Pattern::path("/repo"),
+            Pattern::dir("/repo"),
             Verbs::WRITE,
             Trust::User,
         )]));
@@ -340,7 +344,7 @@ mod tests {
         assert!(t
             .check(
                 root,
-                &Request::new(Pattern::path("/repo/x"), Verbs::WRITE, Trust::User)
+                &Request::new(Pattern::file("/repo/x"), Verbs::WRITE, Trust::User)
             )
             .is_ok());
 
@@ -350,7 +354,7 @@ mod tests {
         let err = t
             .check(
                 root,
-                &Request::new(Pattern::path("/repo/x"), Verbs::WRITE, Trust::External),
+                &Request::new(Pattern::file("/repo/x"), Verbs::WRITE, Trust::External),
             )
             .unwrap_err();
         assert_eq!(
@@ -366,14 +370,14 @@ mod tests {
     fn missing_capability_is_distinct_from_low_provenance() {
         let mut t = Table::new();
         let root = t.root(CapSet::of([Cap::new(
-            Pattern::path("/repo"),
+            Pattern::dir("/repo"),
             Verbs::READ,
             Trust::User,
         )]));
         assert_eq!(
             t.check(
                 root,
-                &Request::new(Pattern::path("/etc/passwd"), Verbs::READ, Trust::System)
+                &Request::new(Pattern::file("/etc/passwd"), Verbs::READ, Trust::System)
             )
             .unwrap_err(),
             Denied::NoCapability
@@ -390,7 +394,7 @@ mod tests {
         assert_eq!(
             t.check(
                 bogus,
-                &Request::new(Pattern::path("/repo"), Verbs::READ, Trust::System)
+                &Request::new(Pattern::file("/repo/x"), Verbs::READ, Trust::System)
             )
             .unwrap_err(),
             Denied::UnknownAgent
@@ -405,16 +409,16 @@ mod tests {
         // subsumed by the root's. Checked exhaustively over a generated tree.
         let mut t = Table::new();
         let root_caps = CapSet::of([Cap::new(
-            Pattern::path("/repo"),
+            Pattern::dir("/repo"),
             Verbs::READ.union(Verbs::WRITE).union(Verbs::EXEC),
             Trust::Untrusted,
         )]);
         let root = t.root(root_caps.clone());
 
         let narrowings = [
-            (Pattern::path("/repo/a"), Verbs::READ, Trust::External),
-            (Pattern::path("/repo/a/b"), Verbs::READ, Trust::User),
-            (Pattern::path("/repo"), Verbs::WRITE, Trust::Tool),
+            (Pattern::dir("/repo/a"), Verbs::READ, Trust::External),
+            (Pattern::dir("/repo/a/b"), Verbs::READ, Trust::User),
+            (Pattern::dir("/repo"), Verbs::WRITE, Trust::Tool),
         ];
 
         let mut frontier = vec![root];

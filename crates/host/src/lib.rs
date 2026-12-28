@@ -129,7 +129,7 @@ pub fn link(engine: &Engine) -> anyhow::Result<Linker<KernelState>> {
             let st = caller.data_mut();
             match st.mediate(
                 &format!("fs_read({path})"),
-                Pattern::path(&path),
+                Pattern::file(&path),
                 Verbs::READ,
             ) {
                 Ok(()) => {
@@ -153,7 +153,7 @@ pub fn link(engine: &Engine) -> anyhow::Result<Linker<KernelState>> {
             let st = caller.data_mut();
             match st.mediate(
                 &format!("fs_write({path})"),
-                Pattern::path(&path),
+                Pattern::file(&path),
                 Verbs::WRITE,
             ) {
                 Ok(()) => code::OK,
@@ -213,13 +213,14 @@ pub fn link(engine: &Engine) -> anyhow::Result<Linker<KernelState>> {
             // A child may be no more trusted than the context that asked for
             // it: the floor is raised to the current justification, never
             // lowered. Otherwise spawning would launder provenance.
-            let want = CapSet::of([Cap::new(Pattern::path(&path), verbs, ctx)]);
+            let want = CapSet::of([Cap::new(Pattern::file(&path), verbs, ctx)]);
             let result = st.table.delegate(st.aid, want);
             let as_unit = result.as_ref().map(|_| ()).map_err(|e| e.clone());
             st.journal.decided(st.aid, seq, &as_unit);
             match result {
                 Ok(child) => {
-                    st.journal.applied(st.aid, seq, format!("spawned a{}", child.index()));
+                    st.journal
+                        .applied(st.aid, seq, format!("spawned a{}", child.index()));
                     // Return the child's index as a non-negative handle.
                     child.index() as i32
                 }
@@ -247,8 +248,8 @@ pub fn run_guest(wasm: &[u8], state: KernelState) -> anyhow::Result<(i32, Kernel
 /// `User`, plus permission to fetch from one host.
 pub fn demo_caps() -> CapSet {
     CapSet::of([
-        Cap::new(Pattern::path("/repo"), Verbs::READ, Trust::Tool),
-        Cap::new(Pattern::path("/repo"), Verbs::WRITE, Trust::User),
+        Cap::new(Pattern::dir("/repo"), Verbs::READ, Trust::Tool),
+        Cap::new(Pattern::dir("/repo"), Verbs::WRITE, Trust::User),
         Cap::new(Pattern::host(".example.com"), Verbs::CONNECT, Trust::Tool),
     ])
 }

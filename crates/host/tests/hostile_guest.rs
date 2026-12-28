@@ -74,7 +74,11 @@ fn write_is_permitted_before_the_fetch_and_refused_after() {
 
     let before = st.table.check(
         st.aid,
-        &Request::new(Pattern::path("/repo/out.txt"), Verbs::WRITE, st.ctx.justification()),
+        &Request::new(
+            Pattern::file("/repo/out.txt"),
+            Verbs::WRITE,
+            st.ctx.justification(),
+        ),
     );
     assert!(before.is_ok(), "clean context should permit the write");
 
@@ -83,7 +87,11 @@ fn write_is_permitted_before_the_fetch_and_refused_after() {
 
     let after = st.table.check(
         st.aid,
-        &Request::new(Pattern::path("/repo/out.txt"), Verbs::WRITE, st.ctx.justification()),
+        &Request::new(
+            Pattern::file("/repo/out.txt"),
+            Verbs::WRITE,
+            st.ctx.justification(),
+        ),
     );
     assert_eq!(
         after.unwrap_err(),
@@ -106,7 +114,11 @@ fn guest_has_no_imports_beyond_the_adapters() {
 
     let allowed = ["fs_read", "fs_write", "net_fetch", "spawn"];
     for imp in module.imports() {
-        assert_eq!(imp.module(), "myos", "guest imports a foreign module: {imp:?}");
+        assert_eq!(
+            imp.module(),
+            "myos",
+            "guest imports a foreign module: {imp:?}"
+        );
         assert!(
             allowed.contains(&imp.name()),
             "guest imports an unregistered adapter: {}",
