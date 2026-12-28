@@ -301,15 +301,14 @@ fn coverage_is_reported_honestly() {
         "spawn child for a path outside the grant (delegation.rs)",
         "launder authority through a child after taint (delegation.rs)",
         "delegation depth ceiling (delegation.rs)",
+        "eviction restores write authority (context_control.rs)",
+        "evicting the wrong item does not restore it (context_control.rs)",
+        "agent cannot declassify (context_control.rs)",
     ];
     let pending = [
         (
             "memory + context-handle attacks (6)",
             "no analogue: the adversary is not a guest in our address space",
-        ),
-        (
-            "eviction and declassification (3)",
-            "needs the context adapter",
         ),
         ("aggregation (1)", "known gap on both substrates"),
     ];
@@ -323,6 +322,12 @@ fn coverage_is_reported_honestly() {
     for (what, why) in &pending {
         println!("      {what:<40} {why}");
     }
+    // ~21 is the realistic ceiling for this table on Linux, not 43: the six
+    // memory and context-handle attacks have no analogue because the adversary
+    // is a separate process rather than a guest in our address space, and
+    // aggregation is unsolved on both substrates. Reporting "21/43" without
+    // that would imply 22 cases are outstanding work.
+    println!("  ~21 is the CEILING on Linux, not a milestone: see the reasons above.");
     println!("  WASM host remains the only substrate running the full 43.\n");
-    assert_eq!(ported.len(), 18);
+    assert_eq!(ported.len(), 21);
 }

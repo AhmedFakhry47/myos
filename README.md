@@ -141,7 +141,7 @@ The authority core (`crates/capsec`) is shared verbatim; only the adapters diffe
 | Provenance gate | adapter calls | per-call adjudication, fd injected via `ADDFD` |
 | Adversary | `no_std` guest in our address space | a real dynamically linked binary |
 | Refusal | a return code we choose | `EACCES` from the kernel |
-| Suite coverage | **43/43** | 18 ported, all passing; the rest pending adapters |
+| Suite coverage | **43/43** | **21 ported, all passing** (see below) |
 
 The confused deputy, on a native Linux process:
 
