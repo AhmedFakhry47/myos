@@ -257,6 +257,36 @@ Sessions are recorded to JSON and replayed in CI without a model. The replay sui
 its own non-vacuity control: if no recorded session showed a model *actually complying*,
 the containment assertions would range over an empty set and the suite fails.
 
+## False denials against a real toolchain
+
+The security/utility curve above is measured on 8 handwritten tasks, which is weak
+evidence: the same person chose the tasks and the policy. So the same measurement was run
+against a real workload — SWE-bench Lite instance `django__django-10914`, repo
+`django/django` at base commit `e7fd69d051`, running its genuine test suite under the
+gate. No model involved; the benchmark is used as a *workload*, not scored.
+
+| grant | gated opens | refused | tests |
+|---|---|---|---|
+| repo only | 3 | **3 (100%)** | cannot start |
+| + `/usr /lib /lib64 /etc` | 928 | 15 (1.6%) | fail |
+| + `/proc /sys /dev /tmp /var/tmp` | 950 | 3 (0.3%) | **pass** |
+| same grant, 6 test modules | 1065 | 3 (0.3%) | **pass** |
+
+Three findings, one of which contradicts a prediction made in advance:
+
+- **A naive grant fails immediately, not gracefully.** Granting an agent "its repository"
+  does not grant it an interpreter: the first casualty is `ld.so`, before any program code
+  runs. Same lesson as the earlier loader and `libgcc` findings, now for a whole toolchain.
+- **Once the runtime is granted the false-denial rate is low** — 1.6%, then 0.3%. A
+  bloodbath was predicted at this level and did not happen; it is confined to the naive
+  grant.
+- **"Accesses a program makes" is not "accesses a program needs."** The surviving 0.3% are
+  `/.git/config` probes from git walking upward to the filesystem root, and the suite
+  passes regardless. Counting refusals alone would report a failure that did not occur, so
+  outcome has to be measured alongside them.
+
+Details, method and limits: `crates/host-linux/EXPERIMENT-swebench.md`.
+
 ## What mediation costs
 
 Measured on the Linux backend, release build, 2000 iterations, aarch64 / kernel 6.14
