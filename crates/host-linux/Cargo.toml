@@ -1,0 +1,11 @@
+[package]
+name = "host-linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "myos Linux backend: Landlock ceiling + seccomp supervisor"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+capsec = { path = "../capsec" }
+libc = "0.2"

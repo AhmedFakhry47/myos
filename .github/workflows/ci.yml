@@ -59,6 +59,32 @@ jobs:
             echo "::error::panicking construct in capsec non-test code"; exit 1
           fi
 
+  # The Linux backend only compiles and only means anything on Linux. This job
+  # is also our sole x86_64 coverage: development happens on aarch64, and
+  # seccomp filters are architecture-specific, so an arm-only test matrix would
+  # leave the x86_64 paths unexercised.
+  linux-backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.0
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+
+      - name: kernel capabilities
+        run: |
+          uname -rm
+          cat /sys/kernel/security/lsm || true
+
+      - name: clippy (linux targets)
+        run: cargo clippy -p host-linux --all-targets -- -D warnings
+
+      # ceiling.rs asserts on real EACCES from real processes, so a pass here
+      # means kernel-enforced attenuation, not a mocked policy decision.
+      - name: test landlock ceiling
+        run: cargo test -p host-linux -- --nocapture
+
   model:
     runs-on: ubuntu-latest
     steps:
