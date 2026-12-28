@@ -141,6 +141,7 @@ The authority core (`crates/capsec`) is shared verbatim; only the adapters diffe
 | Provenance gate | adapter calls | per-call adjudication, fd injected via `ADDFD` |
 | Adversary | `no_std` guest in our address space | a real dynamically linked binary |
 | Refusal | a return code we choose | `EACCES` from the kernel |
+| Non-bypass check | declared imports (intent) | `/proc/<pid>` (fact) |
 | Suite coverage | **43/43** | **21 ported, all passing** (see below) |
 
 The confused deputy, on a native Linux process:
@@ -177,6 +178,29 @@ cooperating with the gate.
 **Linux coverage is partial and reported as such**: context-handle and memory
 attacks are pending the context adapter. The WASM host remains the
 only substrate running the full 43.
+
+## Non-bypass, verified against fact rather than intent
+
+The WASM preflight inspects a module's *declared* imports. Linux exposes what a process
+**actually holds** — every descriptor, the real environment — through `/proc/<pid>`.
+
+The synchronisation comes free from the gate: a supervised child blocks in the kernel at
+its first `openat` waiting for the supervisor to answer, so `/proc` can be read with no
+race and no `SIGSTOP` choreography. If verification fails, the pending syscall is denied
+and the child is killed, having completed **no syscalls at all**.
+
+```
+preflight refused launch
+  BLOCK LeakedDescriptor { fd: 3, target: "/tmp/secret.pem" }
+```
+
+Credentials in the environment are *advisory* on WASM (a guest cannot read them) and
+**blocking** here, because a native process can.
+
+This check immediately found a bug in our own supervisor: the child inherited the parent's
+end of the fd-passing socketpair, since `pre_exec` closed only the child end. It surfaced
+as `PreexistingSocket { fd: 3 }` — an unmediated descriptor held before the first syscall.
+Fixed with `SOCK_CLOEXEC`.
 
 ## Comparison against baselines
 

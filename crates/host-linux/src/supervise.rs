@@ -5,7 +5,8 @@
 //! socketpair with `SCM_RIGHTS` — the standard route, and the only one that
 //! does not require the parent to hold ptrace-grade privileges over the child.
 
-use crate::seccomp::{install_openat_filter, Listener};
+use crate::preflight::{inspect_pid, Report};
+use crate::seccomp::{install_openat_filter, Listener, SeccompNotif};
 use capsec::{Denied, Pattern, Request, Verbs};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -92,7 +93,26 @@ pub fn spawn(cmd: Command) -> io::Result<Supervised> {
 /// applied it cannot be widened — including by us.
 pub fn spawn_with_ceiling(mut cmd: Command, ceiling_fd: Option<RawFd>) -> io::Result<Supervised> {
     let mut sv: [RawFd; 2] = [-1, -1];
-    if unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_DGRAM, 0, sv.as_mut_ptr()) } < 0 {
+    // SOCK_CLOEXEC on both ends. Without it the child inherits the PARENT's end
+    // of the socketpair as well as its own: `pre_exec` closes the child end but
+    // nothing closes the parent end, so a live socket survives into the
+    // supervised process. Our own /proc preflight found this, reported as
+    // `PreexistingSocket { fd: 3 }` -- an unmediated descriptor held by the
+    // agent before its first syscall, which is precisely the failure the check
+    // exists to catch.
+    //
+    // CLOEXEC is the right fix rather than an extra close(): it takes effect at
+    // exec, so `pre_exec` can still use the child end to hand back the listener
+    // while both ends vanish the moment the real program starts.
+    if unsafe {
+        libc::socketpair(
+            libc::AF_UNIX,
+            libc::SOCK_DGRAM | libc::SOCK_CLOEXEC,
+            0,
+            sv.as_mut_ptr(),
+        )
+    } < 0
+    {
         return Err(io::Error::last_os_error());
     }
     let (parent_sock, child_sock) = (sv[0], sv[1]);
@@ -142,27 +162,85 @@ pub struct GateEvent {
     pub reason: Option<Denied>,
 }
 
+/// Outcome of a spawn that was verified before being allowed to proceed.
+pub enum VerifiedSpawn {
+    /// Preflight found nothing; the child is suspended on its first gated
+    /// syscall, which the caller must pass to [`run_loop_from`].
+    Clear {
+        sup: Supervised,
+        pending: SeccompNotif,
+    },
+    /// Preflight found an unmediated path. The child has been killed; it never
+    /// completed a single syscall.
+    Refused { report: Report },
+}
+
+/// Spawn, verify, and only then permit the child to proceed.
+///
+/// The child blocks in the kernel at its first `openat` waiting for us to
+/// answer, which is a race-free moment to read `/proc/<pid>`: descriptors
+/// cannot open or close while the process is suspended mid-syscall. No
+/// `SIGSTOP` choreography and no ptrace — the gate we already have provides the
+/// synchronisation.
+///
+/// If verification fails the pending syscall is denied and the child is killed,
+/// so a process holding unmediated authority performs no work at all.
+pub fn spawn_and_verify(
+    cmd: Command,
+    ceiling_fd: Option<RawFd>,
+    granted_roots: &[String],
+) -> io::Result<VerifiedSpawn> {
+    let mut sup = spawn_with_ceiling(cmd, ceiling_fd)?;
+    let pending = sup.listener.recv()?;
+
+    let report = inspect_pid(pending.pid, granted_roots)?;
+    if !report.is_clear() {
+        let _ = sup.listener.deny(pending.id, libc::EACCES);
+        let _ = sup.child.kill();
+        let _ = sup.child.wait();
+        return Ok(VerifiedSpawn::Refused { report });
+    }
+    Ok(VerifiedSpawn::Clear { sup, pending })
+}
+
 /// Run the supervisor loop until the target exits.
 ///
 /// `decide` is handed the path and the write-intent, and answers with the real
 /// `capsec` decision. This function deliberately contains no policy: it
 /// translates between the kernel and the authority core and nothing else.
-pub fn run_loop<F>(sup: &mut Supervised, mut decide: F) -> io::Result<Vec<GateEvent>>
+pub fn run_loop<F>(sup: &mut Supervised, decide: F) -> io::Result<Vec<GateEvent>>
+where
+    F: FnMut(&str, bool) -> Result<(), Denied>,
+{
+    run_loop_from(sup, None, decide)
+}
+
+/// As [`run_loop`], but begins with a notification already received — the one
+/// [`spawn_and_verify`] consumed to get its synchronisation point. Answering it
+/// is what releases the child.
+pub fn run_loop_from<F>(
+    sup: &mut Supervised,
+    mut pending: Option<SeccompNotif>,
+    mut decide: F,
+) -> io::Result<Vec<GateEvent>>
 where
     F: FnMut(&str, bool) -> Result<(), Denied>,
 {
     let mut events = Vec::new();
     loop {
-        let notif = match sup.listener.recv() {
-            Ok(n) => n,
-            Err(e) => {
-                // ENOENT/EINTR here mean the target is gone; anything else is
-                // a real failure of the monitor.
-                match e.raw_os_error() {
-                    Some(libc::ENOENT) | Some(libc::EINTR) => break,
-                    _ => return Err(e),
+        let notif = match pending.take() {
+            Some(n) => n,
+            None => match sup.listener.recv() {
+                Ok(n) => n,
+                Err(e) => {
+                    // ENOENT/EINTR here mean the target is gone; anything else
+                    // is a real failure of the monitor.
+                    match e.raw_os_error() {
+                        Some(libc::ENOENT) | Some(libc::EINTR) => break,
+                        _ => return Err(e),
+                    }
                 }
-            }
+            },
         };
 
         // args for openat(dirfd, pathname, flags, mode)
