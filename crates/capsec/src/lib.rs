@@ -25,10 +25,14 @@
 //! The Rust here is intended to be a faithful refinement of that spec; the
 //! refinement itself is not mechanically proven (see `docs/ARCHITECTURE.md`).
 
+#![forbid(unsafe_code)]
+
 pub mod cap;
+pub mod context;
 pub mod table;
 pub mod trust;
 
 pub use cap::{Cap, CapSet, Pattern, Verbs};
+pub use context::{Context, ContextError, ItemId};
 pub use table::{Aid, Denied, Request, Table, MAX_DEPTH};
 pub use trust::Trust;

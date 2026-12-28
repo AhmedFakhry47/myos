@@ -103,7 +103,17 @@ impl Pattern {
                 }
             }
             (Pattern::Tool(a), Pattern::Tool(b)) => a == b,
-            _ => false,
+
+            // Unequal resource kinds never cover each other. Spelled out
+            // exhaustively rather than via `_` so that adding a variant breaks
+            // the build: a silent `false` from a containment check is how a
+            // new resource kind ends up unmediated.
+            (Pattern::Path(_), Pattern::Host(_))
+            | (Pattern::Path(_), Pattern::Tool(_))
+            | (Pattern::Host(_), Pattern::Path(_))
+            | (Pattern::Host(_), Pattern::Tool(_))
+            | (Pattern::Tool(_), Pattern::Path(_))
+            | (Pattern::Tool(_), Pattern::Host(_)) => false,
         }
     }
 }

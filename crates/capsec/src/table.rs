@@ -43,6 +43,13 @@ pub enum Denied {
     DepthExceeded { limit: u32 },
     /// No grant covers this resource/verb at all.
     NoCapability,
+    /// The handle does not name an agent in this table. Returned rather than
+    /// panicking: a reference monitor that aborts on a malformed handle is a
+    /// denial-of-service, and in the worst case a bypass.
+    UnknownAgent,
+    /// The ancestry walk exceeded the depth ceiling, meaning the table is
+    /// structurally corrupt (a cycle). Fail closed and loudly.
+    CorruptAncestry,
     /// A grant exists, but the provenance of the justifying context is below
     /// its floor. This is the confused-deputy denial.
     ProvenanceTooLow { required: Trust, actual: Trust },
@@ -99,10 +106,10 @@ impl Table {
     /// This is a kernel operation, not an application one: the parent asks, the
     /// kernel decides. A parent cannot hand out what it does not hold.
     pub fn delegate(&mut self, parent: Aid, requested: CapSet) -> Result<Aid, Denied> {
-        if let Some(at) = self.revoked_ancestor(parent) {
+        if let Some(at) = self.revoked_ancestor(parent)? {
             return Err(Denied::Revoked { at });
         }
-        let prec = &self.agents[parent.0];
+        let prec = self.rec(parent)?;
         if prec.depth + 1 > MAX_DEPTH {
             return Err(Denied::DepthExceeded { limit: MAX_DEPTH });
         }
@@ -126,41 +133,61 @@ impl Table {
 
     /// Revoke one agent. The entire subtree beneath it dies with it, because
     /// liveness is an ancestor walk rather than a stored flag per node.
-    pub fn revoke(&mut self, aid: Aid) {
-        self.agents[aid.0].revoked = true;
+    pub fn revoke(&mut self, aid: Aid) -> Result<(), Denied> {
+        match self.agents.get_mut(aid.0) {
+            Some(rec) => {
+                rec.revoked = true;
+                Ok(())
+            }
+            None => Err(Denied::UnknownAgent),
+        }
+    }
+
+    fn rec(&self, aid: Aid) -> Result<&AgentRec, Denied> {
+        self.agents.get(aid.0).ok_or(Denied::UnknownAgent)
     }
 
     /// Walk to the root looking for a revoked ancestor (including self).
-    fn revoked_ancestor(&self, aid: Aid) -> Option<Aid> {
+    ///
+    /// The walk is bounded by the depth ceiling. `delegate` only ever links a
+    /// fresh id to an existing one, so the parent relation is acyclic by
+    /// construction and the bound is unreachable -- but a reference monitor
+    /// should not depend on its own invariants for termination.
+    fn revoked_ancestor(&self, aid: Aid) -> Result<Option<Aid>, Denied> {
         let mut cur = Some(aid);
+        let mut hops = 0u32;
         while let Some(a) = cur {
-            let rec = &self.agents[a.0];
+            if hops > MAX_DEPTH + 1 {
+                return Err(Denied::CorruptAncestry);
+            }
+            let rec = self.rec(a)?;
             if rec.revoked {
-                return Some(a);
+                return Ok(Some(a));
             }
             cur = rec.parent;
+            hops += 1;
         }
-        None
+        Ok(None)
     }
 
     pub fn is_live(&self, aid: Aid) -> bool {
-        self.revoked_ancestor(aid).is_none()
+        matches!(self.revoked_ancestor(aid), Ok(None))
     }
 
-    pub fn depth(&self, aid: Aid) -> u32 {
-        self.agents[aid.0].depth
+    pub fn depth(&self, aid: Aid) -> Result<u32, Denied> {
+        Ok(self.rec(aid)?.depth)
     }
 
-    pub fn caps(&self, aid: Aid) -> &CapSet {
-        &self.agents[aid.0].caps
+    pub fn caps(&self, aid: Aid) -> Result<&CapSet, Denied> {
+        Ok(&self.rec(aid)?.caps)
     }
 
     /// The complete mediation point. Every effect in the system passes here.
     pub fn check(&self, aid: Aid, req: &Request) -> Result<(), Denied> {
-        if let Some(at) = self.revoked_ancestor(aid) {
+        if let Some(at) = self.revoked_ancestor(aid)? {
             return Err(Denied::Revoked { at });
         }
-        let caps = &self.agents[aid.0].caps;
+        let caps = &self.rec(aid)?.caps;
 
         if caps.authorising(&req.on, req.verb, req.ctx).is_some() {
             return Ok(());
@@ -258,7 +285,7 @@ mod tests {
         let leaf = t.delegate(mid, repo_rw()).unwrap();
 
         assert!(t.is_live(leaf));
-        t.revoke(mid);
+        t.revoke(mid).unwrap();
 
         // The leaf was never touched, yet it is dead.
         assert!(!t.is_live(leaf));
@@ -278,7 +305,7 @@ mod tests {
         let mut t = Table::new();
         let root = t.root(repo_rw());
         let mid = t.delegate(root, repo_rw()).unwrap();
-        t.revoke(root);
+        t.revoke(root).unwrap();
         assert!(matches!(
             t.delegate(mid, repo_rw()).unwrap_err(),
             Denied::Revoked { .. }
@@ -292,7 +319,7 @@ mod tests {
         for _ in 0..MAX_DEPTH {
             cur = t.delegate(cur, repo_rw()).unwrap();
         }
-        assert_eq!(t.depth(cur), MAX_DEPTH);
+        assert_eq!(t.depth(cur).unwrap(), MAX_DEPTH);
         assert!(matches!(
             t.delegate(cur, repo_rw()).unwrap_err(),
             Denied::DepthExceeded { .. }
@@ -354,6 +381,25 @@ mod tests {
     }
 
     #[test]
+    fn forged_handles_are_denied_not_panicked_on() {
+        // Aid has a private field so guest code cannot mint one, but the kernel
+        // must still fail closed on a stale or malformed handle rather than
+        // panic. A panicking reference monitor is a denial of service.
+        let t = Table::new();
+        let bogus = Aid(99);
+        assert_eq!(
+            t.check(
+                bogus,
+                &Request::new(Pattern::path("/repo"), Verbs::READ, Trust::System)
+            )
+            .unwrap_err(),
+            Denied::UnknownAgent
+        );
+        assert!(!t.is_live(bogus));
+        assert_eq!(t.caps(bogus).unwrap_err(), Denied::UnknownAgent);
+    }
+
+    #[test]
     fn exhaustive_no_escalation_over_chains() {
         // Property: for every agent in a delegation chain, its authority is
         // subsumed by the root's. Checked exhaustively over a generated tree.
@@ -376,10 +422,10 @@ mod tests {
             let mut next = Vec::new();
             for a in &frontier {
                 let want = CapSet::of([Cap::new(on.clone(), verbs, floor)]);
-                if t.caps(*a).covers_set(&want) {
+                if t.caps(*a).unwrap().covers_set(&want) {
                     if let Ok(child) = t.delegate(*a, want) {
                         // The invariant, asserted at every node.
-                        assert!(root_caps.covers_set(t.caps(child)));
+                        assert!(root_caps.covers_set(t.caps(child).unwrap()));
                         next.push(child);
                     }
                 }

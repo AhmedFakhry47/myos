@@ -47,12 +47,15 @@ Trust     == {Untrusted, External, ToolT, UserT, SystemT}
 Min(a, b) == IF a <= b THEN a ELSE b
 
 (***************************************************************************)
-(* Rights and their provenance floors.  Two rights with different floors is *)
-(* the minimum interesting configuration: one usable from low-trust         *)
-(* context, one gated to direct user instruction.                           *)
+(* Rights and their provenance floors.  Three distinct floors so the gate is *)
+(* exercised at the bottom, middle, and top of the lattice rather than only  *)
+(* at a single threshold.                                                   *)
 (***************************************************************************)
-Rights == {"read", "write"}
-Floor  == [r \in Rights |-> IF r = "read" THEN External ELSE UserT]
+Rights == {"read", "write", "exec"}
+Floor  == [r \in Rights |->
+             CASE r = "read"  -> External
+               [] r = "write" -> UserT
+               [] OTHER       -> SystemT]
 
 -----------------------------------------------------------------------------
 (* Ancestry.  parent is acyclic by construction: Delegate only ever links a  *)
