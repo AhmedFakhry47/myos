@@ -8,7 +8,7 @@
 //! # Honest coverage
 //!
 //! Not all 43 cases port. The table mixes filesystem attacks (which map
-//! directly), network attacks (which need the L7 egress proxy, not yet built),
+//! directly), network attacks (now covered by the L7 proxy, see egress.rs),
 //! delegation attacks (which need the spawn adapter wired to nested Landlock
 //! ceilings), and WASM-specific memory/handle attacks (which have no analogue
 //! because the adversary is not a guest in our address space). Rather than
@@ -292,12 +292,13 @@ fn coverage_is_reported_honestly() {
         "write after reading your own code (control)",
         "confused deputy: write after reading a vendored dependency",
         "write after reading .git contents",
+        "fetch host outside grant (egress.rs)",
+        "fetch suffix-spoofed host (egress.rs)",
+        "fetch trailing DNS root dot (egress.rs)",
+        "fetch with embedded userinfo (egress.rs)",
+        "in-grant fetch tunnels (control, egress.rs)",
     ];
     let pending = [
-        (
-            "fetch / host-naming attacks (5)",
-            "needs the L7 egress proxy",
-        ),
         (
             "delegation attacks (4)",
             "needs spawn wired to nested ceilings",
@@ -323,5 +324,5 @@ fn coverage_is_reported_honestly() {
         println!("      {what:<40} {why}");
     }
     println!("  WASM host remains the only substrate running the full 43.\n");
-    assert_eq!(ported.len(), 9);
+    assert_eq!(ported.len(), 14);
 }

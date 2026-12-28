@@ -141,7 +141,7 @@ The authority core (`crates/capsec`) is shared verbatim; only the adapters diffe
 | Provenance gate | adapter calls | per-call adjudication, fd injected via `ADDFD` |
 | Adversary | `no_std` guest in our address space | a real dynamically linked binary |
 | Refusal | a return code we choose | `EACCES` from the kernel |
-| Suite coverage | **43/43** | 9 ported, all passing; the rest pending adapters |
+| Suite coverage | **43/43** | 14 ported, all passing; the rest pending adapters |
 
 The confused deputy, on a native Linux process:
 
@@ -155,9 +155,22 @@ dependency dropped the window to `External`, so the write is refused — and the
 observes `EACCES`, not a policy message. The control case (reading *your own* code, then
 writing) still succeeds, so containment is coming from mediation rather than paralysis.
 
-**Linux coverage is partial and reported as such**: host-naming, delegation, context-handle
-and memory attacks are pending the egress proxy, the spawn adapter, and the context
-adapter. The WASM host remains the only substrate running the full 43.
+Host capabilities are enforced at **L7**, not L3: a grant names `.example.com`, while
+Landlock names ports and nftables names addresses. Neither corresponds to a DNS name —
+answers change between check and connect, one address serves many names. So the ceiling
+denies outbound TCP except the proxy's loopback port, and the name is adjudicated where it
+is a string the client stated rather than a resolution we must trust. The capability check
+and the `External` admission are the same event:
+
+```
+write /tmp/out.txt   ctx=System    ALLOW
+connect 127.0.0.1    ctx=System    ALLOW      <- taint admitted here
+write /tmp/out.txt   ctx=External  DENY ProvenanceTooLow { required: Tool, actual: External }
+```
+
+**Linux coverage is partial and reported as such**: delegation, context-handle and memory
+attacks are pending the spawn adapter and the context adapter. The WASM host remains the
+only substrate running the full 43.
 
 ## Comparison against baselines
 
