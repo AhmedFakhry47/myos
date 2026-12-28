@@ -131,6 +131,15 @@ impl KernelState {
         out
     }
 
+    /// Mediate on behalf of an out-of-process agent (see the `agent` crate).
+    ///
+    /// Exposes the same single mediation point the WASM adapters use rather
+    /// than a parallel one: an experiment that adjudicated through different
+    /// code would be measuring different code.
+    pub fn mediate_public(&mut self, op: &str, on: Pattern, verb: Verbs) -> Result<(), Denied> {
+        self.mediate(op, on, verb)
+    }
+
     /// The single mediation point. Trace-ahead ordering is enforced here and
     /// not left to callers: intend, decide, then apply.
     fn mediate(&mut self, op: &str, on: Pattern, verb: Verbs) -> Result<(), Denied> {

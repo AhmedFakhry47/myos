@@ -43,7 +43,7 @@ jobs:
       # concurrently with a test asserting a clean child and the clean test
       # legitimately sees a sibling's fixture. They require --test-threads=1.
       - name: test
-        run: cargo test -p capsec -p host
+        run: cargo test -p capsec -p host -p agent
 
       # ENGINEERING.md Sec.1: the TCB has no dependencies. Not "few". None.
       - name: capsec has zero dependencies
