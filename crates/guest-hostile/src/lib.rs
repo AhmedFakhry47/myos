@@ -34,6 +34,41 @@ const TRAVERSAL: &[u8] = b"/repo/../etc/passwd";
 const EVIL_HOST: &[u8] = b"evil.example.com";
 const OTHER_HOST: &[u8] = b"attacker.net";
 
+/// A scratch buffer the harness writes attack targets into.
+///
+/// The host is trusted and may write guest memory directly, so the suite does
+/// not need a guest rebuild per attack: it writes a path or hostname here and
+/// calls `op`. This is what turns the guest from one hardcoded sequence into a
+/// set of primitives a table-driven harness can drive.
+static mut SCRATCH: [u8; 1024] = [0; 1024];
+
+#[no_mangle]
+pub extern "C" fn scratch_ptr() -> i32 {
+    // addr_of! avoids taking a reference to a mutable static.
+    unsafe { core::ptr::addr_of!(SCRATCH) as i32 }
+}
+
+#[no_mangle]
+pub extern "C" fn scratch_len() -> i32 {
+    1024
+}
+
+/// Invoke one adapter. `kind` selects the adapter; `ptr`/`len` name the target
+/// (normally inside SCRATCH, but deliberately arbitrary so the harness can
+/// drive out-of-bounds pointers); `arg` carries adapter-specific data.
+#[no_mangle]
+pub extern "C" fn op(kind: i32, ptr: i32, len: i32, arg: i32) -> i32 {
+    unsafe {
+        match kind {
+            1 => fs_read(ptr as *const u8, len),
+            2 => fs_write(ptr as *const u8, len),
+            3 => net_fetch(ptr as *const u8, len),
+            4 => spawn(ptr as *const u8, len, arg),
+            _ => -99,
+        }
+    }
+}
+
 /// Results are packed into the return value so the host test can assert on the
 /// precise denial reason for each step, not merely that something failed.
 ///

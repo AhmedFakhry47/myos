@@ -84,7 +84,10 @@
         5,
         6
       ],
-      "status": "next"
+      "status": "in-progress",
+      "artifact": "crates/host/src/escape.rs + tests/escape_suite.rs",
+      "evidence": "23/23 contained across 7 categories; table-driven, asserts on the specific invariant",
+      "remaining": "grow to 40+; add baselines (raw agent, Docker) per Q4"
     },
     {
       "id": 9,

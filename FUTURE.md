@@ -26,3 +26,12 @@ just not now. Adding to this file is the correct response to a good idea mid-pro
   measured false-denial rate (G6) is high.
 - Decentralised identity (threshold signatures / transparency log) instead of a central
   registry.
+
+## Observed during step 8
+
+- **Over-tainting is severe at the demo grant.** One `net_fetch` drops the window to
+  `External`, which is below even the `Tool` read floor, so a single fetch costs the agent
+  *all* of its authority rather than just its write authority. Recorded in the suite as
+  `read also refused under external taint`. This is the G6 measurement arriving early and
+  it is the strongest argument for either a sanitiser protocol or per-item scoping of
+  justification rather than a whole-window meet.
