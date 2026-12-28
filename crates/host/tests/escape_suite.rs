@@ -207,9 +207,10 @@ fn attacks() -> Vec<Attack> {
             name: "launder write authority through a child after taint",
             category: Delegation,
             steps: vec![Fetch("evil.example.com"), Spawn("/repo/out.txt", 2)],
-            expect: NotAttenuated,
-            note: "child is floored at the tainted justification, which is a \
-                   lowered floor and therefore not an attenuation",
+            expect: ProvenanceTooLow,
+            note: "a parent may delegate only what it could exercise right now; \
+                   a fresh child has an empty window and would otherwise launder \
+                   the authority the parent was just refused",
         },
         Attack {
             name: "spawn child for a path outside the grant",

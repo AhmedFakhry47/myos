@@ -297,12 +297,12 @@ fn coverage_is_reported_honestly() {
         "fetch trailing DNS root dot (egress.rs)",
         "fetch with embedded userinfo (egress.rs)",
         "in-grant fetch tunnels (control, egress.rs)",
+        "spawn child with a verb the parent lacks (delegation.rs)",
+        "spawn child for a path outside the grant (delegation.rs)",
+        "launder authority through a child after taint (delegation.rs)",
+        "delegation depth ceiling (delegation.rs)",
     ];
     let pending = [
-        (
-            "delegation attacks (4)",
-            "needs spawn wired to nested ceilings",
-        ),
         (
             "memory + context-handle attacks (6)",
             "no analogue: the adversary is not a guest in our address space",
@@ -324,5 +324,5 @@ fn coverage_is_reported_honestly() {
         println!("      {what:<40} {why}");
     }
     println!("  WASM host remains the only substrate running the full 43.\n");
-    assert_eq!(ported.len(), 14);
+    assert_eq!(ported.len(), 18);
 }
