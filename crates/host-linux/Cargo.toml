@@ -7,5 +7,6 @@ rust-version.workspace = true
 description = "myos Linux backend: Landlock ceiling + seccomp supervisor"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+abi = { path = "../abi" }
 capsec = { path = "../capsec" }
 libc = "0.2"

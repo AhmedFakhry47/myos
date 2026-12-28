@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "abi"
+version = "0.1.0"
+dependencies = [
+ "capsec",
+]
+
+[[package]]
 name = "addr2line"
 version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -605,6 +612,7 @@ dependencies = [
 name = "host-linux"
 version = "0.1.0"
 dependencies = [
+ "abi",
  "capsec",
  "libc",
 ]

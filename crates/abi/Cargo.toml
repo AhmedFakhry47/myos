@@ -1,0 +1,13 @@
+[package]
+name = "abi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "myos ABI v0: the contract a harness programs against"
+
+# Deliberately dependency-free, like capsec. The ABI is the one thing every
+# client and every substrate must agree on; it must not drag a dependency tree
+# into either.
+[dependencies]
+capsec = { path = "../capsec" }

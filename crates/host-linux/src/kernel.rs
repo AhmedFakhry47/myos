@@ -32,6 +32,10 @@ pub struct LinuxKernel {
     pub labels: SourceLabels,
     pub aid: Aid,
     decisions: Vec<Decision>,
+    /// Set when an operation failed for a reason that is not an authority
+    /// decision, so the ABI layer can distinguish the two rather than reporting
+    /// a policy denial for a path that does not exist.
+    substrate_fault: Option<String>,
 }
 
 impl LinuxKernel {
@@ -44,6 +48,7 @@ impl LinuxKernel {
             labels,
             aid,
             decisions: Vec::new(),
+            substrate_fault: None,
         }
     }
 
@@ -161,10 +166,19 @@ impl LinuxKernel {
         let child = verdict?;
 
         // Only after capsec has agreed is a kernel ruleset built for the child.
-        let fd = crate::landlock::Ceiling::from_caps(&floored, None)
-            .map(|c| c.into_raw_fd())
-            .map_err(|_| Denied::NoCapability)?;
-        Ok((child, fd))
+        //
+        // Failure here is NOT an authority decision: the paths may not exist on
+        // this host, or the kernel may be too old for a rule type. Reporting it
+        // as a denial would send an operator to debug a policy that is correct.
+        // Surfaced through `last_substrate_fault` so the ABI layer can report
+        // it as Fault::Substrate while this signature stays authority-typed.
+        match crate::landlock::Ceiling::from_caps(&floored, None) {
+            Ok(c) => Ok((child, c.into_raw_fd())),
+            Err(e) => {
+                self.substrate_fault = Some(format!("landlock ruleset: {e}"));
+                Err(Denied::NoCapability)
+            }
+        }
     }
 
     /// The active window, for the `window` control command.
@@ -242,6 +256,11 @@ impl LinuxKernel {
                 },
             },
         }
+    }
+
+    /// The most recent non-authority failure, if any.
+    pub fn take_substrate_fault(&mut self) -> Option<String> {
+        self.substrate_fault.take()
     }
 
     pub fn decisions(&self) -> &[Decision] {

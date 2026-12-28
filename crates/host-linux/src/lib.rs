@@ -12,6 +12,7 @@
 //! only the translation of them into kernel mechanisms.
 #![cfg(target_os = "linux")]
 
+pub mod abi_impl;
 pub mod control;
 pub mod kernel;
 pub mod landlock;
