@@ -51,10 +51,10 @@ commit that introduced this block, on both substrates.
 
 | | |
 |---|---|
-| Tests | **120** — 70 (`capsec` + `host` + `agent` + `abi`), 50 (`host-linux`) |
+| Tests | **121** — 71 (`capsec` + `host` + `agent` + `abi`), 50 (`host-linux`) |
 | Escape suite, WASM | **43/43** contained |
 | Escape suite, Linux | **21/21 applicable** (~21 is the ceiling; see below) |
-| ABI v0 conformance | **14/14** (`host-linux`); WASM host not yet a `Kernel` impl |
+| ABI v0 conformance | **14/14 on both substrates**, same suite |
 | Baselines | raw agent 11/43 · path sandbox 24/43 · capability-only 34/43 · myos 43/43 |
 | `Authority.tla` | **12,787,690 distinct states**, no violation (5 agents / depth 4 / 3 rights) |
 | `Context.tla` | **9,611 distinct states**, no violation |

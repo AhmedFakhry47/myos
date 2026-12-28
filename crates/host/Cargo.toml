@@ -6,6 +6,7 @@ license.workspace = true
 description = "myos host: Wasmtime embedding with zero ambient authority"
 
 [dependencies]
+abi = { path = "../abi" }
 capsec = { path = "../capsec" }
 wasmtime = "52"
 anyhow = "1"

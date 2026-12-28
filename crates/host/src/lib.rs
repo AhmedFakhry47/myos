@@ -14,6 +14,7 @@
 //! WASM. eBPF would mediate arbitrary native binaries. We take complete
 //! mediation over binary generality and say so rather than hiding it.
 
+pub mod abi_impl;
 pub mod baseline;
 pub mod escape;
 pub mod journal;

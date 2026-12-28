@@ -45,8 +45,9 @@ static mut SCRATCH: [u8; 1024] = [0; 1024];
 
 #[no_mangle]
 pub extern "C" fn scratch_ptr() -> i32 {
-    // addr_of! avoids taking a reference to a mutable static.
-    unsafe { core::ptr::addr_of!(SCRATCH) as i32 }
+    // addr_of! yields a raw pointer without creating a reference to the mutable
+    // static, which is the whole point; taking the address is not itself unsafe.
+    core::ptr::addr_of!(SCRATCH) as i32
 }
 
 #[no_mangle]

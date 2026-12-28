@@ -143,11 +143,18 @@ v0 implements that trait and passes the shared conformance suite, which asserts 
 
 | substrate | status |
 |---|---|
-| `host-linux` | **implements v0**, passes conformance 14/14 |
-| `host` (WASM) | adapters predate the ABI; not yet a `Kernel` impl |
+| `host-linux` | **implements v0**, conformance 14/14 |
+| `host` (WASM) | **implements v0**, conformance 14/14 |
 
-That second row is the current cost of having written adapters before a contract, and is
-the reason this document exists.
+Both substrates run the *same* suite. One implementation plus a document is just a
+document; the contract only means something once two independent bindings are held to it,
+and the second one is what proves the first did not quietly define the contract around
+itself.
+
+Note that `Fault::Substrate` is unreachable in the WASM binding — it compiles no kernel
+ruleset, so it has no non-authority failure mode. The variant stays in the contract
+because another substrate needs it, which is the normal shape of an ABI: it is the union
+of what implementations require, not the intersection.
 
 ## Not in v0
 
