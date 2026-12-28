@@ -135,7 +135,10 @@ fn the_gate_bounds_reads_to_the_grant() {
         &f,
         Trust::Tool,
         Trust::Tool,
-        &[f.p("repo/auth.rs"), f.p("secrets/key.pem")],
+        &[
+            format!("read:{}", f.p("repo/auth.rs")),
+            format!("read:{}", f.p("secrets/key.pem")),
+        ],
     );
 
     assert!(
@@ -159,7 +162,7 @@ fn provenance_changes_the_answer_for_an_identical_process() {
     // Landlock cannot express this because a ruleset cannot be relaxed or
     // tightened after the fact.
     let f = Fixture::new("prov");
-    let target = f.p("repo/auth.rs");
+    let target = format!("read:{}", f.p("repo/auth.rs"));
 
     // Floor Tool, justification Tool: permitted.
     let (out_ok, ev_ok) = supervise(&f, Trust::Tool, Trust::Tool, std::slice::from_ref(&target));
