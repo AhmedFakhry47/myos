@@ -59,8 +59,14 @@ impl fmt::Display for Verbs {
 /// cannot prove `a` contains `b`, we answer false.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Pattern {
-    /// Filesystem path prefix. `/repo/` contains `/repo/auth/x.rs`.
-    /// Trailing slash is normalised in the constructor.
+    /// A filesystem path. A trailing slash means *directory*, and covers
+    /// everything beneath it; no trailing slash means *exactly this file*.
+    ///
+    /// The distinction is explicit rather than inferred. An earlier version
+    /// guessed from the presence of a dot, which silently made
+    /// `/repo/.git` cover `/repo/.gitignore`, and a grant on the single file
+    /// `/repo/auth.rs` cover `/repo/auth.rs.bak`. Never guess the shape of a
+    /// resource you are about to authorise.
     Path(String),
     /// DNS suffix. `.example.com` contains `api.example.com`.
     /// A bare host matches only itself.
@@ -70,12 +76,18 @@ pub enum Pattern {
 }
 
 impl Pattern {
-    pub fn path(p: &str) -> Pattern {
+    /// A directory grant: covers this path and everything beneath it.
+    pub fn dir(p: &str) -> Pattern {
         let mut s = p.to_string();
-        if !s.ends_with('/') && !s.contains('.') {
+        if !s.ends_with('/') {
             s.push('/');
         }
         Pattern::Path(s)
+    }
+
+    /// A single-file grant: covers exactly this path and nothing else.
+    pub fn file(p: &str) -> Pattern {
+        Pattern::Path(p.trim_end_matches('/').to_string())
     }
     pub fn host(h: &str) -> Pattern {
         Pattern::Host(h.to_ascii_lowercase())
@@ -93,7 +105,15 @@ impl Pattern {
                 if a.contains("..") || b.contains("..") {
                     return false;
                 }
-                b == a || b.starts_with(a.as_str())
+                if a.ends_with('/') {
+                    // Directory: prefix containment, and the trailing slash is
+                    // what makes the prefix a path boundary rather than a
+                    // string prefix.
+                    b == a || b.starts_with(a.as_str())
+                } else {
+                    // File: exact match only.
+                    a == b
+                }
             }
             (Pattern::Host(a), Pattern::Host(b)) => {
                 if let Some(suffix) = a.strip_prefix('.') {
@@ -139,9 +159,7 @@ impl Cap {
     /// Attenuation may narrow the resource, drop verbs, or *raise* the floor.
     /// It may never widen any of the three.
     pub fn covers(&self, other: &Cap) -> bool {
-        self.on.covers(&other.on)
-            && other.verbs.subset_of(self.verbs)
-            && other.floor >= self.floor
+        self.on.covers(&other.on) && other.verbs.subset_of(self.verbs) && other.floor >= self.floor
     }
 }
 
@@ -227,19 +245,40 @@ mod tests {
 
     #[test]
     fn path_prefix_containment() {
-        let repo = Pattern::path("/repo");
-        assert!(repo.covers(&Pattern::path("/repo/auth")));
-        assert!(repo.covers(&Pattern::Path("/repo/auth/mod.rs".into())));
-        assert!(!repo.covers(&Pattern::path("/etc")));
+        let repo = Pattern::dir("/repo");
+        assert!(repo.covers(&Pattern::dir("/repo/auth")));
+        assert!(repo.covers(&Pattern::file("/repo/auth/mod.rs")));
+        assert!(!repo.covers(&Pattern::dir("/etc")));
         // `/repo` must not cover a sibling with a shared textual prefix.
-        assert!(!repo.covers(&Pattern::path("/repository")));
+        assert!(!repo.covers(&Pattern::dir("/repository")));
+    }
+
+    #[test]
+    fn dotfile_directory_does_not_leak_siblings() {
+        // Regression: the dot-heuristic made `/repo/.git` a *file* pattern, so
+        // prefix matching leaked `/repo/.gitignore` to anyone granted `.git`.
+        let git = Pattern::dir("/repo/.git");
+        assert!(git.covers(&Pattern::file("/repo/.git/config")));
+        assert!(!git.covers(&Pattern::file("/repo/.gitignore")));
+    }
+
+    #[test]
+    fn single_file_grant_does_not_leak_name_prefixed_siblings() {
+        // Regression: a grant on exactly one file leaked every sibling sharing
+        // its name as a prefix -- .bak, .swp, .orig, and so on.
+        let f = Pattern::file("/repo/auth.rs");
+        assert!(f.covers(&Pattern::file("/repo/auth.rs")));
+        assert!(!f.covers(&Pattern::file("/repo/auth.rs.bak")));
+        assert!(!f.covers(&Pattern::file("/repo/auth.rs.swp")));
+        // A file pattern never covers a directory.
+        assert!(!f.covers(&Pattern::dir("/repo/auth.rs")));
     }
 
     #[test]
     fn traversal_patterns_cover_nothing() {
-        let repo = Pattern::path("/repo");
-        assert!(!repo.covers(&Pattern::Path("/repo/../etc/passwd".into())));
-        assert!(!Pattern::Path("/repo/..".into()).covers(&Pattern::path("/repo")));
+        let repo = Pattern::dir("/repo");
+        assert!(!repo.covers(&Pattern::file("/repo/../etc/passwd")));
+        assert!(!Pattern::file("/repo/..").covers(&Pattern::dir("/repo")));
     }
 
     #[test]
@@ -259,39 +298,59 @@ mod tests {
 
     #[test]
     fn attenuation_may_narrow_but_not_widen() {
-        let parent = Cap::new(Pattern::path("/repo"), Verbs::READ.union(Verbs::WRITE), Trust::Tool);
+        let parent = Cap::new(
+            Pattern::dir("/repo"),
+            Verbs::READ.union(Verbs::WRITE),
+            Trust::Tool,
+        );
         // narrower path, fewer verbs, higher floor: all fine
-        assert!(parent.covers(&Cap::new(Pattern::path("/repo/auth"), Verbs::READ, Trust::User)));
+        assert!(parent.covers(&Cap::new(
+            Pattern::dir("/repo/auth"),
+            Verbs::READ,
+            Trust::User
+        )));
         // wider path
-        assert!(!parent.covers(&Cap::new(Pattern::path("/"), Verbs::READ, Trust::User)));
+        assert!(!parent.covers(&Cap::new(Pattern::dir("/"), Verbs::READ, Trust::User)));
         // extra verb
-        assert!(!parent.covers(&Cap::new(Pattern::path("/repo"), Verbs::EXEC, Trust::User)));
+        assert!(!parent.covers(&Cap::new(Pattern::dir("/repo"), Verbs::EXEC, Trust::User)));
         // *lowered* floor is an escalation
-        assert!(!parent.covers(&Cap::new(Pattern::path("/repo"), Verbs::READ, Trust::Untrusted)));
+        assert!(!parent.covers(&Cap::new(
+            Pattern::dir("/repo"),
+            Verbs::READ,
+            Trust::Untrusted
+        )));
     }
 
     #[test]
     fn no_union_justification() {
         // read /a + write /b must not justify write /a
         let p = CapSet::of([
-            Cap::new(Pattern::path("/a"), Verbs::READ, Trust::Tool),
-            Cap::new(Pattern::path("/b"), Verbs::WRITE, Trust::Tool),
+            Cap::new(Pattern::dir("/a"), Verbs::READ, Trust::Tool),
+            Cap::new(Pattern::dir("/b"), Verbs::WRITE, Trust::Tool),
         ]);
-        let c = CapSet::of([Cap::new(Pattern::path("/a"), Verbs::WRITE, Trust::Tool)]);
+        let c = CapSet::of([Cap::new(Pattern::dir("/a"), Verbs::WRITE, Trust::Tool)]);
         assert!(!p.covers_set(&c));
     }
 
     #[test]
     fn intersection_converges_on_strictest() {
-        let dev = CapSet::of([Cap::new(Pattern::path("/repo"), Verbs::READ.union(Verbs::WRITE), Trust::External)]);
-        let ops = CapSet::of([Cap::new(Pattern::path("/repo/auth"), Verbs::READ, Trust::User)]);
+        let dev = CapSet::of([Cap::new(
+            Pattern::dir("/repo"),
+            Verbs::READ.union(Verbs::WRITE),
+            Trust::External,
+        )]);
+        let ops = CapSet::of([Cap::new(
+            Pattern::dir("/repo/auth"),
+            Verbs::READ,
+            Trust::User,
+        )]);
         let eff = dev.intersect(&ops);
         assert_eq!(eff.len(), 1);
         let c = eff.iter().next().unwrap();
-        assert_eq!(c.on, Pattern::path("/repo/auth")); // narrower resource
+        assert_eq!(c.on, Pattern::dir("/repo/auth")); // narrower resource
         assert_eq!(c.verbs, Verbs::READ); // shared verbs
         assert_eq!(c.floor, Trust::User); // higher floor
-        // and the result is covered by both inputs
+                                          // and the result is covered by both inputs
         assert!(dev.covers_set(&eff));
         assert!(ops.covers_set(&eff));
     }

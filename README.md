@@ -1,0 +1,80 @@
+# myos
+
+**A minimal, verified agent kernel.** Agent code runs with zero ambient authority; every
+effect is mediated by an unforgeable, attenuable, revocable grant; and the authority
+algebra is machine-checked in TLA+.
+
+## The claim
+
+> Authority should be bounded **structurally** — by provenance and attenuation — not
+> **judgmentally**, by a classifier an attacker can probe.
+
+The contribution is **provenance-gated authority**. Classical capabilities bind *what* may
+be touched and say nothing about *why* a request was made, which is why a prompt-injected
+agent holding legitimate capabilities issues a legitimate request. Instead of asking a
+model "is this action aligned with the user's goal?", myos asks a decidable question:
+
+> A capability may be exercised only if every item in the agent's active context window
+> carries a provenance label meeting that capability's trust floor.
+
+The agent fetched a web page, so the window is `External`, so capabilities floored at
+`User` are unavailable — **regardless of how persuasive the page was.** No classifier, so
+no decision boundary to probe.
+
+```
+[  3] a0 INTEND  net_fetch(evil.example.com)  ctx=Tool
+[  3] a0 ALLOW                                       <-- taint enters the window
+[  5] a0 INTEND  fs_write(/repo/out.txt)      ctx=External
+[  5] a0 DENY    ProvenanceTooLow { required: User, actual: External }
+```
+
+The agent holds `WRITE` on `/repo`. The path is in grant. The request is well-formed. It
+is refused anyway.
+
+## What is verified, and what is not
+
+| Layer | Method | Status |
+|---|---|---|
+| Design | TLA+ `AuthorityBound`, TLC exhaustive | 5 agents / depth 4 / 3 rights — **12.8M states, no violation** |
+| Non-vacuity | attenuation deleted from spec → TLC must fail | **violation found in 3 states** |
+| Implementation | Rust unit + integration tests | **33 passing** |
+| Refinement (spec ⟷ code) | **Not proven.** Correspondence is by review. | **Open gap** |
+
+That last row is the honest limit of the claim: **the design is verified, the code is
+not.** seL4 proved refinement; we did not. Any statement of the form "myos is verified"
+should be read as "myos's authority algebra is model-checked at stated bounds."
+
+## Status
+
+Research prototype, ~2 weeks old. Not for production.
+
+- `crates/capsec` — authority core. Zero dependencies, no I/O, no async, no model calls.
+- `crates/host` — Wasmtime embedding. Empty linker, **no WASI**, four mediated adapters.
+- `crates/guest-hostile` — the adversary: a `no_std` guest that attempts escape.
+- `model/` — TLA+ spec and TLC configs.
+
+## Build
+
+```sh
+cargo test                       # unit + integration
+./scripts/build-guest.sh         # hostile guest -> wasm (pins the rustup toolchain)
+./scripts/check-model.sh         # TLC + non-vacuity control (~5s)
+./scripts/check-model.sh --deep  # 5 agents / depth 4 (~11 min, 12.8M states)
+```
+
+## Known limitations
+
+- **Over-tainting.** One untrusted page taints every subsequent request until evicted,
+  including unrelated ones. The false-denial rate is not yet measured; see PRD G6.
+- **WASM only.** Mediates code we can compile; eBPF would mediate arbitrary binaries. We
+  take complete mediation over binary generality.
+- **Chain, not product lattice.** Catches injection, not exfiltration.
+- **Hand-written manifests.** Floor inference is unsolved. See `FUTURE.md`.
+- **Aggregation.** 10,000 individually-permitted reads is still exfiltration.
+
+## Prior art
+
+[AgentKernel](https://arxiv.org/abs/2609.29647) (DeepKernel Lab) establishes the agent-OS
+framing; myos inverts it on TCB size, verification, and non-bypass — notably by keeping
+LLM classifiers *out* of the trusted path. See `docs/ARCHITECTURE.md` for the comparison
+and `docs/PRD.md` for scope.

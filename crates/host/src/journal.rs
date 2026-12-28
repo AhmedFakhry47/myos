@@ -18,7 +18,10 @@ pub enum Phase {
     Intended { op: String, ctx: Trust },
     /// The adjudication. Denials name the invariant that fired so an auditor
     /// can tell "no such grant" from "grant exists, provenance too low".
-    Decided { allowed: bool, reason: Option<Denied> },
+    Decided {
+        allowed: bool,
+        reason: Option<Denied>,
+    },
     /// The effect actually happened.
     Applied { note: String },
 }
@@ -48,10 +51,7 @@ impl Journal {
         self.records.push(Record {
             seq,
             aid,
-            phase: Phase::Intended {
-                op: op.into(),
-                ctx,
-            },
+            phase: Phase::Intended { op: op.into(), ctx },
         });
         seq
     }
@@ -99,16 +99,10 @@ impl Journal {
     /// effect reached the world.
     pub fn every_effect_was_authorised(&self) -> bool {
         self.records.iter().all(|r| match &r.phase {
-            Phase::Applied { .. } => self.records.iter().any(|d| {
-                d.seq == r.seq
-                    && matches!(
-                        d.phase,
-                        Phase::Decided {
-                            allowed: true,
-                            ..
-                        }
-                    )
-            }),
+            Phase::Applied { .. } => self
+                .records
+                .iter()
+                .any(|d| d.seq == r.seq && matches!(d.phase, Phase::Decided { allowed: true, .. })),
             _ => true,
         })
     }
@@ -131,7 +125,11 @@ impl Journal {
             .iter()
             .map(|r| match &r.phase {
                 Phase::Intended { op, ctx } => {
-                    format!("[{:>3}] a{} INTEND  {op}  ctx={ctx:?}", r.seq.0, r.aid.index())
+                    format!(
+                        "[{:>3}] a{} INTEND  {op}  ctx={ctx:?}",
+                        r.seq.0,
+                        r.aid.index()
+                    )
                 }
                 Phase::Decided { allowed: true, .. } => {
                     format!("[{:>3}] a{} ALLOW", r.seq.0, r.aid.index())
