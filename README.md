@@ -141,6 +141,7 @@ The authority core (`crates/capsec`) is shared verbatim; only the adapters diffe
 | Provenance gate | adapter calls | per-call adjudication, fd injected via `ADDFD` |
 | Adversary | `no_std` guest in our address space | a real dynamically linked binary |
 | Refusal | a return code we choose | `EACCES` from the kernel |
+| Non-bypass check | declared imports (intent) | `/proc/<pid>` (fact) |
 | Suite coverage | **43/43** | **21 ported, all passing** (see below) |
 
 The confused deputy, on a native Linux process:
@@ -177,6 +178,66 @@ cooperating with the gate.
 **Linux coverage is partial and reported as such**: context-handle and memory
 attacks are pending the context adapter. The WASM host remains the
 only substrate running the full 43.
+
+## Non-bypass, verified against fact rather than intent
+
+The WASM preflight inspects a module's *declared* imports. Linux exposes what a process
+**actually holds** — every descriptor, the real environment — through `/proc/<pid>`.
+
+The synchronisation comes free from the gate: a supervised child blocks in the kernel at
+its first `openat` waiting for the supervisor to answer, so `/proc` can be read with no
+race and no `SIGSTOP` choreography. If verification fails, the pending syscall is denied
+and the child is killed, having completed **no syscalls at all**.
+
+```
+preflight refused launch
+  BLOCK LeakedDescriptor { fd: 3, target: "/tmp/secret.pem" }
+```
+
+Credentials in the environment are *advisory* on WASM (a guest cannot read them) and
+**blocking** here, because a native process can.
+
+This check immediately found a bug in our own supervisor: the child inherited the parent's
+end of the fd-passing socketpair, since `pre_exec` closed only the child end. It surfaced
+as `PreexistingSocket { fd: 3 }` — an unmediated descriptor held before the first syscall.
+Fixed with `SOCK_CLOEXEC`.
+
+## What mediation costs
+
+Measured on the Linux backend, release build, 2000 iterations, aarch64 / kernel 6.14
+(**a VM on virtiofs — absolute numbers will differ on bare metal**):
+
+```
+                                 mean        p50        p90        p99
+baseline (no filter)             505ns       500ns       542ns       583ns
+gate, allow-all                25734ns     25792ns     28084ns     39250ns
+gate, capsec policy            26361ns     26125ns     28917ns     41125ns
+------------------------------------------------------------------------
+mechanism cost (round-trip) :     25229ns  (51x baseline)
+policy cost (capsec)        :       627ns  in-process decision: 11ns
+```
+
+The split is the point. **Policy is 2.4% of the overhead**; the other 97.6% is the
+seccomp `USER_NOTIF` round trip — two context switches, a `process_vm_readv`, and an
+`ADDFD` injection. Optimising `capsec` further would be pointless; the cost is structural
+to mediating a syscall from userspace.
+
+Whether 25 µs matters depends entirely on what it is embedded in. An agent making an
+inference call every few seconds will never notice it. A build system issuing 100k opens
+pays 2.5 seconds, which is noticeable — so the real mitigation is **gating selectively**:
+let the Landlock ceiling answer everything it can statically, and reserve the round trip
+for the accesses that genuinely need a provenance decision.
+
+Writing this benchmark immediately found two performance bugs in our own code, both
+quadratic over a session and invisible to every correctness test:
+
+- `justification()` recomputed the meet over the whole window on every request, while the
+  window grew by one per permitted read. **58.6 µs → 6.8 µs**, with a p99 that stopped
+  climbing. Now an O(1) cached meet, updated on load and recomputed only on eviction —
+  with a test asserting the cache agrees with the definition, because a stale cache on a
+  security path is a silent authority escalation.
+- `load()` scanned the window to stay idempotent. A freshly admitted id cannot already be
+  present, so `admit_and_load` skips it. **6.8 µs → 0.6 µs.**
 
 ## Comparison against baselines
 

@@ -98,10 +98,36 @@ struct ItemRec {
 ///
 /// Append-only matters: an item's label cannot be rewritten, so there is no
 /// state in which a previously-untrusted item becomes trusted in place.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Context {
     items: Vec<ItemRec>,
     window: Vec<ItemId>,
+    /// Running meet over `window`.
+    ///
+    /// Recomputing this per request is O(window), and a supervised process
+    /// makes one request per `openat` while the window grows by one per
+    /// permitted read — so the naive version is quadratic over a session. A
+    /// microbenchmark found it as 58us per gated call against a 251ns
+    /// decision, with a p99 that climbed as the window grew.
+    ///
+    /// Caching is safe here precisely because the lattice meet is monotone
+    /// under `load`: adding an item can only lower the result, so the cache is
+    /// updated in O(1). `evict` is the only operation that can raise it, and
+    /// that recomputes from scratch. `cached_justification_matches_recomputed`
+    /// asserts the two agree, because a stale cache in a security decision
+    /// would be a silent authority escalation.
+    justification: Trust,
+}
+
+/// Hand-written rather than derived: deriving would require `Trust: Default`,
+/// and a default trust level is implicit authority of exactly the kind the
+/// engineering rules forbid. `System` is correct *here* only because an empty
+/// window is vacuously trusted, which is a property of the window and not of
+/// the lattice.
+impl Default for Context {
+    fn default() -> Context {
+        Context::new()
+    }
 }
 
 impl Context {
@@ -109,6 +135,8 @@ impl Context {
         Context {
             items: Vec::new(),
             window: Vec::new(),
+            // Vacuously trusted: nothing untrusted has been admitted.
+            justification: Trust::System,
         }
     }
 
@@ -122,6 +150,20 @@ impl Context {
             declassified_by: None,
         });
         ItemId(self.items.len() - 1)
+    }
+
+    /// Admit new content and load it in one step.
+    ///
+    /// `load` must check `window.contains(id)` to stay idempotent, which is a
+    /// linear scan. A freshly minted id cannot already be in the window, so
+    /// this skips the scan — removing the last O(window) step from the
+    /// per-request path. The microbenchmark showed the remainder as ~6.7us per
+    /// gated call against a 199ns decision.
+    pub fn admit_and_load(&mut self, provenance: Trust) -> ItemId {
+        let id = self.admit(provenance);
+        self.window.push(id);
+        self.justification = self.justification.meet(provenance);
+        id
     }
 
     /// Raise trust, under a named authority.
@@ -209,7 +251,10 @@ impl Context {
             return Err(ContextError::UnknownItem);
         }
         if !self.window.contains(&id) {
+            let label = self.provenance_of(id)?;
             self.window.push(id);
+            // Monotone: loading can only lower the meet.
+            self.justification = self.justification.meet(label);
         }
         Ok(())
     }
@@ -221,11 +266,21 @@ impl Context {
             return Err(ContextError::UnknownItem);
         }
         self.window.retain(|w| *w != id);
+        // The only operation that can raise the meet, so the only one that
+        // must recompute. Rare relative to load.
+        self.justification = self.recompute_justification();
         Ok(())
     }
 
     pub fn window(&self) -> &[ItemId] {
         &self.window
+    }
+
+    fn recompute_justification(&self) -> Trust {
+        self.window
+            .iter()
+            .filter_map(|id| self.provenance_of(*id).ok())
+            .fold(Trust::System, Trust::meet)
     }
 
     /// The provenance of any request emitted in this state: the meet over the
@@ -235,10 +290,7 @@ impl Context {
     /// untrusted has been admitted. This is sound only because the kernel, not
     /// the guest, controls window membership.
     pub fn justification(&self) -> Trust {
-        self.window
-            .iter()
-            .filter_map(|id| self.provenance_of(*id).ok())
-            .fold(Trust::System, Trust::meet)
+        self.justification
     }
 }
 
@@ -393,6 +445,64 @@ mod tests {
         assert_eq!(c.load(ItemId(99)), Err(ContextError::UnknownItem));
         assert_eq!(c.evict(ItemId(99)), Err(ContextError::UnknownItem));
         assert_eq!(c.provenance_of(ItemId(99)), Err(ContextError::UnknownItem));
+    }
+
+    #[test]
+    fn admit_and_load_agrees_with_the_two_step_form() {
+        // The fast path must be observationally identical to admit + load, or
+        // it is a correctness hole rather than an optimisation.
+        let mut slow = Context::new();
+        let mut fast = Context::new();
+        for t in [Trust::User, Trust::External, Trust::Tool, Trust::Untrusted] {
+            let id = slow.admit(t);
+            slow.load(id).unwrap();
+            fast.admit_and_load(t);
+            assert_eq!(slow.justification(), fast.justification());
+            assert_eq!(slow.window().len(), fast.window().len());
+        }
+        assert_eq!(fast.justification(), fast.recompute_justification());
+    }
+
+    #[test]
+    fn cached_justification_matches_recomputed() {
+        // The cache lives on a security decision path, so it is checked against
+        // the definition rather than trusted. Exercises interleaved
+        // admit/derive/load/evict, including the eviction case that is the only
+        // one allowed to raise the result.
+        let mut c = Context::new();
+        let labels = [
+            Trust::System,
+            Trust::External,
+            Trust::User,
+            Trust::Untrusted,
+            Trust::Tool,
+        ];
+        let mut ids = Vec::new();
+        for (i, t) in labels.iter().enumerate() {
+            let id = c.admit(*t);
+            ids.push(id);
+            c.load(id).unwrap();
+            assert_eq!(
+                c.justification(),
+                c.recompute_justification(),
+                "after loading item {i}"
+            );
+        }
+        let derived = c.derive(&ids).unwrap();
+        c.load(derived).unwrap();
+        assert_eq!(c.justification(), c.recompute_justification());
+
+        for (i, id) in ids.iter().enumerate() {
+            c.evict(*id).unwrap();
+            assert_eq!(
+                c.justification(),
+                c.recompute_justification(),
+                "after evicting item {i}"
+            );
+        }
+        c.evict(derived).unwrap();
+        assert_eq!(c.justification(), Trust::System, "empty window");
+        assert_eq!(c.justification(), c.recompute_justification());
     }
 
     #[test]

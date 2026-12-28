@@ -91,10 +91,7 @@ impl KernelState {
     /// Handles are non-negative and denial codes are negative, so the guest can
     /// distinguish them without a second call.
     pub fn admit_and_load(&mut self, provenance: Trust) -> i32 {
-        let item = self.ctx.admit(provenance);
-        // Infallible: the id was just minted by this arena.
-        let _ = self.ctx.load(item);
-        item.index() as i32
+        self.ctx.admit_and_load(provenance).index() as i32
     }
 
     /// Declassify under a named authority.

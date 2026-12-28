@@ -15,6 +15,7 @@
 pub mod control;
 pub mod kernel;
 pub mod landlock;
+pub mod preflight;
 pub mod proxy;
 pub mod seccomp;
 pub mod supervise;
