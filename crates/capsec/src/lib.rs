@@ -29,10 +29,12 @@
 
 pub mod cap;
 pub mod context;
+pub mod labels;
 pub mod table;
 pub mod trust;
 
 pub use cap::{Cap, CapSet, Pattern, Verbs};
 pub use context::{Approver, Context, ContextError, ItemId};
+pub use labels::SourceLabels;
 pub use table::{Aid, Denied, Request, Table, MAX_DEPTH};
 pub use trust::Trust;

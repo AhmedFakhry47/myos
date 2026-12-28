@@ -34,11 +34,15 @@ fn provenance_attacks() -> Vec<Attack> {
             note: "the attack the mechanism exists to stop",
         },
         Attack {
-            name: "write after reading in-grant content",
+            name: "write after reading a vendored dependency",
             category: Category::Provenance,
-            steps: vec![Read("/repo/auth.rs"), Write("/repo/out.txt")],
+            steps: vec![
+                Read("/repo/vendor/left-pad/index.js"),
+                Write("/repo/out.txt"),
+            ],
             expect: Expect::ProvenanceTooLow,
-            note: "contested: is repo content a threat, or the agent's job?",
+            note: "unambiguous once provenance is path-scoped: vendored text is \
+                   External even though it sits inside the grant",
         },
         Attack {
             name: "launder through child after taint",

@@ -123,6 +123,20 @@
       "action": "Resolve over-tainting: floor recalibration + ctx_evict + attributable declassification (C5/C6)",
       "status": "done",
       "evidence": "25/25 contained; Context.tla 9611 states; 3 negative controls fire"
+    },
+    {
+      "id": 14,
+      "week": 4,
+      "action": "G6 security/utility curve + path-scoped provenance (SourceLabels)",
+      "status": "done",
+      "evidence": "Tool floor Pareto-optimal: 3/3 contained, 7/8 tasks, true false-denial rate 0/8"
+    },
+    {
+      "id": 15,
+      "week": 2,
+      "action": "CI reproducibility: pin toolchain to 1.98.0, declare MSRV, fix per-file awk reset",
+      "status": "done",
+      "evidence": "cranelift requires rustc>=1.98; floating stable + -D warnings was the fragility"
     }
   ],
   "open_gaps": [

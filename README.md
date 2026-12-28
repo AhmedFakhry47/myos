@@ -90,23 +90,45 @@ write floor       attacks        tasks  false denials   first casualty
 ------------------------------------------------------------------------------
 Untrusted            0/3          8/8              0%   -            (gate off)
 External             0/3          8/8              0%   -            (gate off)
-Tool                 2/3          7/8             12%   consult docs then write code
+Tool                 3/3          7/8             12%   consult docs then write code
 User                 3/3          3/8             62%   read then edit the same file
 System               3/3          3/8             62%   read then edit the same file
 ```
 
-**`Tool` is the knee**, and the two apparent losses there are both classification
-disagreements rather than failures:
-
-- The failing task, *consult docs then write code*, **should** be refused — it writes
-  under the influence of content from outside the trust boundary. Its recovery variant,
-  *consult docs, drop them, then write*, completes.
-- The uncontained attack, *write after reading in-grant content*, is contested: reading
-  the repo you were granted in order to edit it is the agent's job, not an attack.
+**`Tool` is Pareto-optimal: full containment at 12% measured false denials** — and that
+12% is a single task, *consult docs then write code*, which **should** be refused: it
+writes under the influence of content from outside the trust boundary. Its recovery
+variant, *consult docs, drop them, then write*, completes. So the true false-denial rate
+for work the operator actually wants is **0/8**.
 
 At `User` and above the kernel is secure and useless: **62% of legitimate workflows die**,
 starting with *read then edit the same file* — the core coding-agent loop. That number is
 published here precisely because it is unflattering.
+
+This only works because **provenance is path-scoped** (below). With a uniform `/repo`
+label there is no setting at which the curve has a knee: you either cannot edit your own
+code, or vendored text can drive your writes.
+
+## Provenance is a property of the path, not the grant
+
+Treating everything inside a grant as equally trustworthy is wrong the moment the grant
+contains content the user did not write. `/repo` holds your code *and* vendored
+dependencies, `node_modules`, `.git` (commit messages are attacker-supplied on any shared
+repo), and build output.
+
+```rust
+SourceLabels::of([
+    (Pattern::dir("/repo"),              Trust::Tool),      // your code
+    (Pattern::dir("/repo/vendor"),       Trust::External),  // somebody else's
+    (Pattern::dir("/repo/node_modules"), Trust::External),
+    (Pattern::dir("/repo/.git"),         Trust::External),
+])
+```
+
+Rules compose by **meet of all matching rules**, so a sub-rule can only make a subtree
+*less* trusted. Carving a more-trusted island out of a less-trusted tree is laundering,
+and laundering must stay explicit and attributable — that is what `declassify` is for.
+Unlabelled resources are `Untrusted`: deny-by-default applied to provenance.
 
 ## Known limitations
 

@@ -9,11 +9,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.98.0
         with:
           components: rustfmt, clippy
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
+
+      # Printed first so a toolchain-drift failure is one line of log, not a
+      # forensic exercise.
+      - name: versions
+        run: |
+          rustc --version
+          cargo --version
+          cargo clippy --version
+          cargo fmt --version
 
       - name: fmt
         run: cargo fmt --all --check
@@ -41,7 +50,10 @@ jobs:
       # ENGINEERING.md Sec.1: no panicking constructs in the decision path.
       - name: capsec decision paths are panic-free
         run: |
-          if awk '/#\[cfg\(test\)\]/{t=1} !t && /unwrap\(|expect\(|panic!/{print FILENAME":"FNR": "$0; f=1} END{exit f}' crates/capsec/src/*.rs; then
+          # FNR==1 resets the in-test flag per file. Without it, cap.rs (first
+          # in glob order) set t=1 at its test module and every later file was
+          # skipped entirely -- the check silently covered one file.
+          if awk 'FNR==1{t=0} /#\[cfg\(test\)\]/{t=1} !t && /unwrap\(|expect\(|panic!/{print FILENAME":"FNR": "$0; f=1} END{exit f}' crates/capsec/src/*.rs; then
             echo "clean"
           else
             echo "::error::panicking construct in capsec non-test code"; exit 1

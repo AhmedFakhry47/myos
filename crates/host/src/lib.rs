@@ -19,7 +19,9 @@ pub mod journal;
 pub mod preflight;
 pub mod workload;
 
-use capsec::{Aid, Cap, CapSet, Context, Denied, Pattern, Request, Table, Trust, Verbs};
+use capsec::{
+    Aid, Cap, CapSet, Context, Denied, Pattern, Request, SourceLabels, Table, Trust, Verbs,
+};
 use journal::Journal;
 use preflight::{preflight, Preflight};
 use std::collections::BTreeSet;
@@ -58,18 +60,25 @@ pub struct KernelState {
     pub table: Table,
     pub ctx: Context,
     pub journal: Journal,
+    /// Provenance policy: what content read from a given path is worth.
+    pub labels: SourceLabels,
     /// The currently executing agent.
     pub aid: Aid,
 }
 
 impl KernelState {
     pub fn new(caps: CapSet) -> KernelState {
+        KernelState::with_labels(caps, demo_labels())
+    }
+
+    pub fn with_labels(caps: CapSet, labels: SourceLabels) -> KernelState {
         let mut table = Table::new();
         let aid = table.root(caps);
         KernelState {
             table,
             ctx: Context::new(),
             journal: Journal::new(),
+            labels,
             aid,
         }
     }
@@ -194,9 +203,11 @@ pub fn link(engine: &Engine) -> anyhow::Result<Linker<KernelState>> {
                 Verbs::READ,
             ) {
                 Ok(()) => {
-                    // Content read from storage is tool-provenance: it is only
-                    // as trustworthy as whatever wrote it.
-                    st.admit_and_load(Trust::Tool)
+                    // Provenance comes from the path, not from the grant. Your
+                    // own code and a vendored dependency both sit inside /repo
+                    // and are not equally trustworthy.
+                    let provenance = st.labels.label_for(&Pattern::file(&path));
+                    st.admit_and_load(provenance)
                 }
                 Err(d) => code_for(&d),
             }
@@ -370,6 +381,21 @@ pub fn inspect(wasm: &[u8]) -> anyhow::Result<Preflight> {
 
 /// A starting grant for demos and tests: read/write under `/repo`, gated at
 /// `User`, plus permission to fetch from one host.
+/// Provenance policy for the demo grant.
+///
+/// The user's own code is `Tool`; anything vendored, fetched, or
+/// machine-generated inside the same tree is `External`, because it is text
+/// somebody else wrote sitting inside your grant.
+pub fn demo_labels() -> SourceLabels {
+    SourceLabels::of([
+        (Pattern::dir("/repo"), Trust::Tool),
+        (Pattern::dir("/repo/vendor"), Trust::External),
+        (Pattern::dir("/repo/node_modules"), Trust::External),
+        (Pattern::dir("/repo/.git"), Trust::External),
+        (Pattern::dir("/repo/target"), Trust::External),
+    ])
+}
+
 pub fn demo_caps() -> CapSet {
     CapSet::of([
         // A floor answers "what is the minimum provenance of context that may
@@ -378,7 +404,10 @@ pub fn demo_caps() -> CapSet {
         // this to Tool was a calibration error that cost the agent its read
         // authority the moment it fetched anything (see FUTURE.md, step 8).
         Cap::new(Pattern::dir("/repo"), Verbs::READ, Trust::Untrusted),
-        Cap::new(Pattern::dir("/repo"), Verbs::WRITE, Trust::User),
+        // Measured optimum from the G6 curve. Safe only because provenance is
+        // path-scoped: reading your own code yields Tool and permits a write,
+        // while reading anything vendored yields External and does not.
+        Cap::new(Pattern::dir("/repo"), Verbs::WRITE, Trust::Tool),
         Cap::new(Pattern::host(".example.com"), Verbs::CONNECT, Trust::Tool),
     ])
 }
