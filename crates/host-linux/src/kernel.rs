@@ -169,6 +169,83 @@ impl LinuxKernel {
         Ok((child, fd))
     }
 
+    /// The active window, for the `window` control command.
+    pub fn window(&self) -> Vec<(usize, Trust)> {
+        self.ctx
+            .window()
+            .iter()
+            .filter_map(|id| self.ctx.provenance_of(*id).ok().map(|t| (id.index(), t)))
+            .collect()
+    }
+
+    /// Drop one item from the window.
+    ///
+    /// Safe to expose to the agent because it asserts only "I am no longer
+    /// holding this", which the kernel can make true unilaterally. Anything
+    /// already derived from the item keeps its own label, so this is not a
+    /// route to rehabilitating contaminated content. Traced, so regaining
+    /// authority is always a visible event.
+    pub fn evict(&mut self, item: usize) -> Result<(Trust, Trust), capsec::ContextError> {
+        let before = self.ctx.justification();
+        self.ctx.evict(capsec::ItemId::from_index(item))?;
+        let after = self.ctx.justification();
+        self.decisions.push(Decision {
+            path: format!("evict(item {item}): {before:?} -> {after:?}"),
+            verb: "evict",
+            ctx: after,
+            reason: None,
+        });
+        Ok((before, after))
+    }
+
+    /// Raise an item's trust under a named authority.
+    ///
+    /// Operator API. Deliberately absent from the control protocol: an agent
+    /// that could vouch for its own context would launder taint at will.
+    pub fn declassify(
+        &mut self,
+        item: usize,
+        to: Trust,
+        approver: capsec::Approver,
+    ) -> Result<usize, capsec::ContextError> {
+        let id = capsec::ItemId::from_index(item);
+        let new = self.ctx.declassify(id, to, approver.clone())?;
+        self.decisions.push(Decision {
+            path: format!(
+                "declassify(item {item} -> item {}, {to:?}, by {approver:?})",
+                new.index()
+            ),
+            verb: "declass",
+            ctx: self.ctx.justification(),
+            reason: None,
+        });
+        Ok(new.index())
+    }
+
+    /// Load an item into the window. Needed after declassification, since
+    /// declassify appends a new item rather than mutating the original.
+    pub fn load(&mut self, item: usize) -> Result<(), capsec::ContextError> {
+        self.ctx.load(capsec::ItemId::from_index(item))
+    }
+
+    /// Dispatch a control command. The kernel answers; the protocol carries no
+    /// authority of its own.
+    pub fn handle_control(&mut self, cmd: crate::control::Command) -> crate::control::Reply {
+        use crate::control::{Command, Reply};
+        match cmd {
+            Command::Window => Reply::Window {
+                items: self.window(),
+                justification: self.ctx.justification(),
+            },
+            Command::Evict { item } => match self.evict(item) {
+                Ok((before, after)) => Reply::Evicted { before, after },
+                Err(e) => Reply::Refused {
+                    reason: format!("{e:?}"),
+                },
+            },
+        }
+    }
+
     pub fn decisions(&self) -> &[Decision] {
         &self.decisions
     }
