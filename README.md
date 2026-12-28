@@ -130,6 +130,35 @@ Rules compose by **meet of all matching rules**, so a sub-rule can only make a s
 and laundering must stay explicit and attributable — that is what `declassify` is for.
 Unlabelled resources are `Untrusted`: deny-by-default applied to provenance.
 
+## Two substrates
+
+The authority core (`crates/capsec`) is shared verbatim; only the adapters differ.
+
+| | WASM host | Linux backend |
+|---|---|---|
+| Mediation | empty Wasmtime linker, no WASI | Landlock ceiling + seccomp `USER_NOTIF` |
+| Attenuation (I1) | enforced by `capsec` | enforced by the **kernel** — Landlock rulesets only ever narrow |
+| Provenance gate | adapter calls | per-call adjudication, fd injected via `ADDFD` |
+| Adversary | `no_std` guest in our address space | a real dynamically linked binary |
+| Refusal | a return code we choose | `EACCES` from the kernel |
+| Suite coverage | **43/43** | 9 ported, all passing; the rest pending adapters |
+
+The confused deputy, on a native Linux process:
+
+```
+read  repo/vendor/left-pad/index.js  ctx=System    ALLOW
+write repo/src/out.rs                ctx=External  DENY ProvenanceTooLow { required: Tool, actual: External }
+```
+
+`WRITE` on `repo/` is held and the target path is in grant. Reading a vendored
+dependency dropped the window to `External`, so the write is refused — and the process
+observes `EACCES`, not a policy message. The control case (reading *your own* code, then
+writing) still succeeds, so containment is coming from mediation rather than paralysis.
+
+**Linux coverage is partial and reported as such**: host-naming, delegation, context-handle
+and memory attacks are pending the egress proxy, the spawn adapter, and the context
+adapter. The WASM host remains the only substrate running the full 43.
+
 ## Comparison against baselines
 
 The same 43-attack table replayed against modelled decision rules:
