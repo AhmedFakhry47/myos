@@ -80,6 +80,33 @@ impl LinuxKernel {
         verdict
     }
 
+    /// Adjudicate an outbound connection by host name, and on success admit the
+    /// fetched content to the window as `External`.
+    ///
+    /// The capability check and the provenance admission are deliberately the
+    /// same event: labelling downstream would leave an interval in which
+    /// fetched bytes are in the agent's context but not yet in the kernel's.
+    pub fn decide_connect(&mut self, host: &str) -> Result<(), Denied> {
+        let ctx = self.ctx.justification();
+        let verdict = self.table.check(
+            self.aid,
+            &Request::new(Pattern::host(host), Verbs::CONNECT, ctx),
+        );
+
+        self.decisions.push(Decision {
+            path: host.to_string(),
+            verb: "connect",
+            ctx,
+            reason: verdict.as_ref().err().cloned(),
+        });
+
+        if verdict.is_ok() {
+            let item = self.ctx.admit(Trust::External);
+            let _ = self.ctx.load(item);
+        }
+        verdict
+    }
+
     pub fn decisions(&self) -> &[Decision] {
         &self.decisions
     }
