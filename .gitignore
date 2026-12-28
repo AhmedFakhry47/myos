@@ -2,3 +2,4 @@
 /model/states
 /model/*.old
 tools/tla2tools.jar
+/crates/guest-hostile/target

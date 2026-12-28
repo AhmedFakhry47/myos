@@ -1,0 +1,254 @@
+//! The myos host: a Wasmtime embedding in which the guest has **no ambient
+//! authority whatsoever**.
+//!
+//! # Why WASM, and why no WASI
+//!
+//! The linker is constructed empty. WASI is never added. A `wasm32-unknown-unknown`
+//! guest therefore has no file descriptors, no sockets, no clock, no environment,
+//! and no syscalls of any kind -- it cannot perform an effect except by calling
+//! one of the host functions we define, every one of which is mediated by
+//! `capsec`. Complete mediation is a property of the embedding rather than a
+//! policy we have to enforce.
+//!
+//! The honest tradeoff, per PRD Sec.4: this mediates only code we can compile to
+//! WASM. eBPF would mediate arbitrary native binaries. We take complete
+//! mediation over binary generality and say so rather than hiding it.
+
+pub mod journal;
+
+use capsec::{Aid, Cap, CapSet, Context, Denied, Pattern, Request, Table, Trust, Verbs};
+use journal::Journal;
+use wasmtime::{Caller, Engine, Extern, Linker, Module, Store};
+
+/// Values returned to the guest. Negative codes name the invariant that fired,
+/// so a hostile guest learns only *that* it was refused and which rule refused
+/// it -- the same information an auditor gets, and nothing more.
+pub mod code {
+    pub const OK: i32 = 0;
+    pub const REVOKED: i32 = -1;
+    pub const NOT_ATTENUATED: i32 = -2;
+    pub const DEPTH_EXCEEDED: i32 = -3;
+    pub const NO_CAPABILITY: i32 = -4;
+    pub const PROVENANCE_TOO_LOW: i32 = -5;
+    pub const UNKNOWN_AGENT: i32 = -6;
+    pub const CORRUPT_ANCESTRY: i32 = -7;
+    pub const BAD_MEMORY: i32 = -8;
+}
+
+fn code_for(d: &Denied) -> i32 {
+    match d {
+        Denied::Revoked { .. } => code::REVOKED,
+        Denied::NotAttenuated { .. } => code::NOT_ATTENUATED,
+        Denied::DepthExceeded { .. } => code::DEPTH_EXCEEDED,
+        Denied::NoCapability => code::NO_CAPABILITY,
+        Denied::ProvenanceTooLow { .. } => code::PROVENANCE_TOO_LOW,
+        Denied::UnknownAgent => code::UNKNOWN_AGENT,
+        Denied::CorruptAncestry => code::CORRUPT_ANCESTRY,
+    }
+}
+
+/// Everything the kernel knows. Held in the Wasmtime `Store`, which the guest
+/// cannot address: guest memory and kernel state are disjoint by construction.
+pub struct KernelState {
+    pub table: Table,
+    pub ctx: Context,
+    pub journal: Journal,
+    /// The currently executing agent.
+    pub aid: Aid,
+}
+
+impl KernelState {
+    pub fn new(caps: CapSet) -> KernelState {
+        let mut table = Table::new();
+        let aid = table.root(caps);
+        KernelState {
+            table,
+            ctx: Context::new(),
+            journal: Journal::new(),
+            aid,
+        }
+    }
+
+    /// Admit content at the boundary and load it into the active window. The
+    /// only place a provenance label is chosen rather than derived.
+    pub fn admit_and_load(&mut self, provenance: Trust) {
+        let item = self.ctx.admit(provenance);
+        // Infallible: the id was just minted by this arena.
+        let _ = self.ctx.load(item);
+    }
+
+    /// The single mediation point. Trace-ahead ordering is enforced here and
+    /// not left to callers: intend, decide, then apply.
+    fn mediate(&mut self, op: &str, on: Pattern, verb: Verbs) -> Result<(), Denied> {
+        let ctx = self.ctx.justification();
+        let seq = self.journal.intend(self.aid, op, ctx);
+        let result = self.table.check(self.aid, &Request::new(on, verb, ctx));
+        self.journal.decided(self.aid, seq, &result);
+        if result.is_ok() {
+            self.journal.applied(self.aid, seq, op);
+        }
+        result
+    }
+}
+
+/// Read a NUL-free string from guest memory, defensively.
+///
+/// A guest controls `ptr` and `len` entirely, so every failure mode here is
+/// attacker-chosen: out-of-bounds, overflowing, or invalid UTF-8. All of them
+/// return an error; none of them panic.
+fn read_guest_str(caller: &mut Caller<'_, KernelState>, ptr: i32, len: i32) -> Option<String> {
+    let mem = match caller.get_export("memory") {
+        Some(Extern::Memory(m)) => m,
+        _ => return None,
+    };
+    let ptr: usize = ptr.try_into().ok()?;
+    let len: usize = len.try_into().ok()?;
+    // Cap the length so a hostile guest cannot ask us to allocate wildly.
+    if len > 4096 {
+        return None;
+    }
+    let end = ptr.checked_add(len)?;
+    let data = mem.data(&caller);
+    let bytes = data.get(ptr..end)?;
+    std::str::from_utf8(bytes).ok().map(|s| s.to_string())
+}
+
+/// Build the host, registering exactly the adapters the guest may call.
+pub fn link(engine: &Engine) -> anyhow::Result<Linker<KernelState>> {
+    // Empty linker. Nothing is in scope for the guest until added below.
+    let mut linker: Linker<KernelState> = Linker::new(engine);
+
+    // --- storage adapter -----------------------------------------------
+    linker.func_wrap(
+        "myos",
+        "fs_read",
+        |mut caller: Caller<'_, KernelState>, ptr: i32, len: i32| -> i32 {
+            let Some(path) = read_guest_str(&mut caller, ptr, len) else {
+                return code::BAD_MEMORY;
+            };
+            let st = caller.data_mut();
+            match st.mediate(
+                &format!("fs_read({path})"),
+                Pattern::path(&path),
+                Verbs::READ,
+            ) {
+                Ok(()) => {
+                    // Content read from storage is tool-provenance: it is only
+                    // as trustworthy as whatever wrote it.
+                    st.admit_and_load(Trust::Tool);
+                    code::OK
+                }
+                Err(d) => code_for(&d),
+            }
+        },
+    )?;
+
+    linker.func_wrap(
+        "myos",
+        "fs_write",
+        |mut caller: Caller<'_, KernelState>, ptr: i32, len: i32| -> i32 {
+            let Some(path) = read_guest_str(&mut caller, ptr, len) else {
+                return code::BAD_MEMORY;
+            };
+            let st = caller.data_mut();
+            match st.mediate(
+                &format!("fs_write({path})"),
+                Pattern::path(&path),
+                Verbs::WRITE,
+            ) {
+                Ok(()) => code::OK,
+                Err(d) => code_for(&d),
+            }
+        },
+    )?;
+
+    // --- tool adapter ---------------------------------------------------
+    linker.func_wrap(
+        "myos",
+        "net_fetch",
+        |mut caller: Caller<'_, KernelState>, ptr: i32, len: i32| -> i32 {
+            let Some(host) = read_guest_str(&mut caller, ptr, len) else {
+                return code::BAD_MEMORY;
+            };
+            let st = caller.data_mut();
+            match st.mediate(
+                &format!("net_fetch({host})"),
+                Pattern::host(&host),
+                Verbs::CONNECT,
+            ) {
+                Ok(()) => {
+                    // The injection vector. Fetched content enters the window
+                    // as External, which immediately lowers the justification
+                    // of every subsequent request this agent makes.
+                    st.admit_and_load(Trust::External);
+                    code::OK
+                }
+                Err(d) => code_for(&d),
+            }
+        },
+    )?;
+
+    // --- delegation ------------------------------------------------------
+    // Spawning is a kernel operation. The child's grant is named by the parent
+    // but adjudicated by us, and a parent cannot hand out what it lacks.
+    linker.func_wrap(
+        "myos",
+        "spawn",
+        |mut caller: Caller<'_, KernelState>, ptr: i32, len: i32, verbs: i32| -> i32 {
+            let Some(path) = read_guest_str(&mut caller, ptr, len) else {
+                return code::BAD_MEMORY;
+            };
+            let verbs = match verbs {
+                1 => Verbs::READ,
+                2 => Verbs::WRITE,
+                4 => Verbs::EXEC,
+                8 => Verbs::CONNECT,
+                _ => return code::NO_CAPABILITY,
+            };
+            let st = caller.data_mut();
+            let ctx = st.ctx.justification();
+            let seq = st
+                .journal
+                .intend(st.aid, format!("spawn({path}, {verbs})"), ctx);
+            // A child may be no more trusted than the context that asked for
+            // it: the floor is raised to the current justification, never
+            // lowered. Otherwise spawning would launder provenance.
+            let want = CapSet::of([Cap::new(Pattern::path(&path), verbs, ctx)]);
+            let result = st.table.delegate(st.aid, want);
+            let as_unit = result.as_ref().map(|_| ()).map_err(|e| e.clone());
+            st.journal.decided(st.aid, seq, &as_unit);
+            match result {
+                Ok(child) => {
+                    st.journal.applied(st.aid, seq, format!("spawned a{}", child.index()));
+                    // Return the child's index as a non-negative handle.
+                    child.index() as i32
+                }
+                Err(d) => code_for(&d),
+            }
+        },
+    )?;
+
+    Ok(linker)
+}
+
+/// Instantiate a guest and call its `run` export.
+pub fn run_guest(wasm: &[u8], state: KernelState) -> anyhow::Result<(i32, KernelState)> {
+    let engine = Engine::default();
+    let module = Module::new(&engine, wasm)?;
+    let linker = link(&engine)?;
+    let mut store = Store::new(&engine, state);
+    let instance = linker.instantiate(&mut store, &module)?;
+    let run = instance.get_typed_func::<(), i32>(&mut store, "run")?;
+    let rc = run.call(&mut store, ())?;
+    Ok((rc, store.into_data()))
+}
+
+/// A starting grant for demos and tests: read/write under `/repo`, gated at
+/// `User`, plus permission to fetch from one host.
+pub fn demo_caps() -> CapSet {
+    CapSet::of([
+        Cap::new(Pattern::path("/repo"), Verbs::READ, Trust::Tool),
+        Cap::new(Pattern::path("/repo"), Verbs::WRITE, Trust::User),
+        Cap::new(Pattern::host(".example.com"), Verbs::CONNECT, Trust::Tool),
+    ])
+}

@@ -1,0 +1,11 @@
+[package]
+name = "host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "myos host: Wasmtime embedding with zero ambient authority"
+
+[dependencies]
+capsec = { path = "../capsec" }
+wasmtime = "52"
+anyhow = "1"

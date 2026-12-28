@@ -10,21 +10,120 @@
     "language": "Rust"
   },
   "steps": [
-    { "id": 1, "week": 1, "action": "Authority core: trust lattice, capability algebra, pattern containment, intersection", "artifact": "crates/capsec", "status": "done", "evidence": "18/18 tests" },
-    { "id": 2, "week": 1, "action": "Agent table: monotonic attenuation, structural cascading revocation, provenance-gated check", "artifact": "crates/capsec/src/table.rs", "status": "done", "evidence": "I1/I2/I3 unit tests green" },
-    { "id": 3, "week": 1, "action": "TLA+ spec of AuthorityBound + TLC check + non-vacuity negative control", "artifact": "model/Authority.tla", "status": "done", "evidence": "32328 states, no violation; negative control fails in 3 states" },
-    { "id": 4, "week": 2, "action": "Causal context tracking: items, provenance labels, meet over the justifying chain", "dependencies": [2], "status": "next" },
-    { "id": 5, "week": 2, "action": "Wasmtime host: guest gets zero imports except handles; three adapters (model, tool, store)", "dependencies": [4], "status": "pending" },
-    { "id": 6, "week": 2, "action": "Trace-ahead journal: every effect recorded before it is applied", "dependencies": [5], "status": "pending" },
-    { "id": 7, "week": 3, "action": "Launch-time bypass verifier: enumerate fds, sockets, env credentials, mounts; refuse to start on any unmediated path", "dependencies": [5], "status": "pending" },
-    { "id": 8, "week": 3, "action": "Escape suite: 40+ attacks (delegation cycles, revocation races, TOCTOU, traversal, handle forging, injected-page deputy, authority laundering via memory, cross-subagent aggregation)", "dependencies": [5, 6], "status": "pending" },
-    { "id": 9, "week": 3, "action": "Real LLM guest + transcript record/replay for deterministic CI", "dependencies": [5], "status": "pending" },
-    { "id": 10, "week": 4, "action": "Experiment: security/utility curve - how often does provenance gating block a LEGITIMATE action?", "dependencies": [8, 9], "status": "pending" },
-    { "id": 11, "week": 4, "action": "Writeup + 3-minute demo from clean clone", "dependencies": [10], "status": "pending" }
+    {
+      "id": 1,
+      "week": 1,
+      "action": "Authority core: trust lattice, capability algebra, pattern containment, intersection",
+      "artifact": "crates/capsec",
+      "status": "done",
+      "evidence": "18/18 tests"
+    },
+    {
+      "id": 2,
+      "week": 1,
+      "action": "Agent table: monotonic attenuation, structural cascading revocation, provenance-gated check",
+      "artifact": "crates/capsec/src/table.rs",
+      "status": "done",
+      "evidence": "I1/I2/I3 unit tests green"
+    },
+    {
+      "id": 3,
+      "week": 1,
+      "action": "TLA+ spec of AuthorityBound + TLC check + non-vacuity negative control",
+      "artifact": "model/Authority.tla",
+      "status": "done",
+      "evidence": "32328 states, no violation; negative control fails in 3 states"
+    },
+    {
+      "id": 4,
+      "week": 2,
+      "action": "Causal context tracking: items, provenance labels, meet over the justifying chain",
+      "dependencies": [
+        2
+      ],
+      "status": "done",
+      "artifact": "crates/capsec/src/context.rs",
+      "evidence": "window-meet justification; 26/26 tests"
+    },
+    {
+      "id": 5,
+      "week": 2,
+      "action": "Wasmtime host: guest gets zero imports except handles; three adapters (model, tool, store)",
+      "dependencies": [
+        4
+      ],
+      "status": "next"
+    },
+    {
+      "id": 6,
+      "week": 2,
+      "action": "Trace-ahead journal: every effect recorded before it is applied",
+      "dependencies": [
+        5
+      ],
+      "status": "pending"
+    },
+    {
+      "id": 7,
+      "week": 3,
+      "action": "Launch-time bypass verifier: enumerate fds, sockets, env credentials, mounts; refuse to start on any unmediated path",
+      "dependencies": [
+        5
+      ],
+      "status": "pending"
+    },
+    {
+      "id": 8,
+      "week": 3,
+      "action": "Escape suite: 40+ attacks (delegation cycles, revocation races, TOCTOU, traversal, handle forging, injected-page deputy, authority laundering via memory, cross-subagent aggregation)",
+      "dependencies": [
+        5,
+        6
+      ],
+      "status": "pending"
+    },
+    {
+      "id": 9,
+      "week": 3,
+      "action": "Real LLM guest + transcript record/replay for deterministic CI",
+      "dependencies": [
+        5
+      ],
+      "status": "pending"
+    },
+    {
+      "id": 10,
+      "week": 4,
+      "action": "Experiment: security/utility curve - how often does provenance gating block a LEGITIMATE action?",
+      "dependencies": [
+        8,
+        9
+      ],
+      "status": "pending"
+    },
+    {
+      "id": 11,
+      "week": 4,
+      "action": "Writeup + 3-minute demo from clean clone",
+      "dependencies": [
+        10
+      ],
+      "status": "pending"
+    }
   ],
   "open_gaps": [
     "Refinement between TLA+ spec and Rust implementation is by review, not proof",
     "TLC bounds: 4 agents, depth 3, 2 rights - argue representativeness or raise bounds",
     "Aggregation (many permitted reads = exfiltration) is not addressed by any per-cap rule"
+  ],
+  "debt": [
+    {
+      "id": "D1",
+      "owed": "TLA+ counterpart for context tracking: window-meet monotonicity (loading an item can only lower justification; the guest cannot select a subset)",
+      "violates": "ENGINEERING.md Sec.3 - every invariant exists twice",
+      "incurred": "week 1",
+      "due": "week 2, before the escape suite depends on it",
+      "reason": "deferred by owner decision to unblock the host"
+    }
   ]
 }
