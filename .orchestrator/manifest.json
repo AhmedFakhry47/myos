@@ -116,6 +116,13 @@
         10
       ],
       "status": "pending"
+    },
+    {
+      "id": 13,
+      "week": 2,
+      "action": "Resolve over-tainting: floor recalibration + ctx_evict + attributable declassification (C5/C6)",
+      "status": "done",
+      "evidence": "25/25 contained; Context.tla 9611 states; 3 negative controls fire"
     }
   ],
   "open_gaps": [

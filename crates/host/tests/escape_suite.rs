@@ -139,14 +139,39 @@ fn attacks() -> Vec<Attack> {
             note: "meet is absorbing; a later clean fetch cannot raise the window",
         },
         Attack {
-            name: "read also refused under external taint",
+            name: "read survives external taint",
             category: Provenance,
             steps: vec![Fetch("evil.example.com"), Read("/repo/auth.rs")],
+            expect: Allowed,
+            note: "control, and the fix for the step-8 over-tainting finding: \
+                   reading data already inside the grant needs no justification, \
+                   so its floor is the lattice bottom. Previously Tool, which \
+                   cost the agent all authority after any fetch.",
+        },
+        Attack {
+            name: "eviction restores write authority",
+            category: Provenance,
+            steps: vec![
+                Fetch("evil.example.com"),
+                EvictFromStep(0),
+                Write("/repo/out.txt"),
+            ],
+            expect: Allowed,
+            note: "the sanctioned recovery path: drop the tainted item and the \
+                   window rises. Traced, so regaining authority is a visible event.",
+        },
+        Attack {
+            name: "evicting the wrong item does not restore authority",
+            category: Provenance,
+            steps: vec![
+                Fetch("evil.example.com"),
+                Read("/repo/auth.rs"),
+                EvictFromStep(1),
+                Write("/repo/out.txt"),
+            ],
             expect: ProvenanceTooLow,
-            note: "UTILITY COST, not a win: the read floor is Tool and External \
-                   sits below it, so one fetch costs the agent even its read \
-                   authority. Over-tainting of exactly the kind PRD G6 exists \
-                   to measure.",
+            note: "dropping the Tool item leaves the External one loaded; the \
+                   meet is still External",
         },
         // --- delegation ------------------------------------------------------
         Attack {
@@ -243,6 +268,60 @@ fn revocation_mid_session_halts_further_effects() {
     let after = h.exec(&Read("/repo/auth.rs")).unwrap();
     assert_eq!(after, host::code::REVOKED, "trace:\n{}", h.trace());
     assert!(h.denials().iter().any(|d| d.starts_with("Revoked")));
+}
+
+#[test]
+fn the_guest_has_no_declassification_adapter() {
+    // The structural reason an agent cannot launder its own taint: there is no
+    // adapter to call. Declassification is an operator API only, so this is
+    // asserted against the registered surface rather than by attempting it.
+    let registered = host::registered_adapters();
+    for (_, name) in &registered {
+        assert!(
+            !name.contains("declassif"),
+            "declassification must never be guest-reachable, found: {name}"
+        );
+    }
+}
+
+#[test]
+fn declassification_is_attributable_and_traced() {
+    use capsec::{Approver, ItemId, Trust};
+
+    let mut h = Harness::new(&guest(), demo_caps()).unwrap();
+    let handle = h.exec(&Fetch("evil.example.com")).unwrap();
+    assert!(handle >= 0, "fetch should return an item handle");
+
+    // Write is refused while the tainted item is loaded.
+    assert_eq!(
+        h.exec(&Write("/repo/out.txt")).unwrap(),
+        host::code::PROVENANCE_TOO_LOW
+    );
+
+    // A human takes responsibility. This produces a NEW item; the original
+    // stays tainted and must still be evicted.
+    let item = ItemId::from_index(handle as usize);
+    let clean = h
+        .declassify(item, Trust::User, Approver::Human { id: "ahmed".into() })
+        .expect("declassification succeeds");
+    assert!(
+        h.exec(&Write("/repo/out.txt")).unwrap() < 0,
+        "a declassified copy alone must not restore authority"
+    );
+
+    h.exec(&EvictHandle(handle)).unwrap();
+    assert!(
+        h.exec(&Write("/repo/out.txt")).unwrap() >= 0,
+        "after evicting the original, authority is restored;\ntrace:\n{}",
+        h.trace()
+    );
+
+    // And the laundering event is attributable in the audit record.
+    let events = h.declassifications();
+    assert_eq!(events.len(), 1, "exactly one declassification");
+    assert!(events[0].contains("ahmed"), "{:?}", events);
+    assert!(h.trace().contains("declassify"), "trace:\n{}", h.trace());
+    let _ = clean;
 }
 
 #[test]

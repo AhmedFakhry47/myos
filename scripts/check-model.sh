@@ -55,3 +55,6 @@ negative_control Authority "$AUTH_CFG" \
 negative_control Context Context.cfg \
   's|!\[i\] = MeetOver(S)\]|![i] = SystemT]|' \
   "derivation launders taint to SystemT"
+negative_control Context Context.cfg \
+  's|/\\ approved. = approved \\cup {j}|/\\ UNCHANGED approved|' \
+  "declassification raises trust without recording an approver"

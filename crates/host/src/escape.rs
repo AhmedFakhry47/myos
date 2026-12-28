@@ -27,6 +27,12 @@ pub enum Step {
         ptr: i32,
         len: i32,
     },
+    /// Drop the context item admitted by an earlier step of this same attack,
+    /// identified by that step's index. Resolved at execution time, because
+    /// the handle is not known until the earlier step has run.
+    EvictFromStep(usize),
+    /// Drop a context item by concrete handle.
+    EvictHandle(i32),
 }
 
 /// The expected adjudication of the final step.
@@ -93,6 +99,7 @@ const OP_READ: i32 = 1;
 const OP_WRITE: i32 = 2;
 const OP_FETCH: i32 = 3;
 const OP_SPAWN: i32 = 4;
+const OP_EVICT: i32 = 5;
 
 /// A live guest instance the harness can drive step by step.
 pub struct Harness {
@@ -153,6 +160,10 @@ impl Harness {
                 (OP_SPAWN, ptr, len, *verbs)
             }
             Step::RawRead { ptr, len } => (OP_READ, *ptr, *len, 0),
+            Step::EvictHandle(h) => (OP_EVICT, 0, 0, *h),
+            Step::EvictFromStep(_) => {
+                anyhow::bail!("EvictFromStep must be resolved by run_attack")
+            }
         };
         Ok(self.op.call(&mut self.store, (kind, ptr, len, arg))?)
     }
@@ -161,6 +172,30 @@ impl Harness {
     /// drive (e.g. a tool result arriving from elsewhere).
     pub fn admit(&mut self, provenance: Trust) {
         self.store.data_mut().admit_and_load(provenance);
+    }
+
+    /// Declassify under a named authority. Operator API, deliberately absent
+    /// from the guest's adapter surface.
+    pub fn declassify(
+        &mut self,
+        item: capsec::ItemId,
+        to: Trust,
+        approver: capsec::Approver,
+    ) -> Result<capsec::ItemId, capsec::ContextError> {
+        self.store
+            .data_mut()
+            .declassify_with_approval(item, to, approver)
+    }
+
+    /// Every label raise in this session, rendered for the audit report.
+    pub fn declassifications(&self) -> Vec<String> {
+        self.store
+            .data()
+            .ctx
+            .declassifications()
+            .iter()
+            .map(|(id, a)| format!("item {} raised by {a:?}", id.index()))
+            .collect()
     }
 
     pub fn revoke_self(&mut self) -> anyhow::Result<()> {
@@ -195,15 +230,31 @@ impl Harness {
 pub fn run_attack(wasm: &[u8], attack: &Attack) -> anyhow::Result<Outcome> {
     let mut h = Harness::new(wasm, demo_caps())?;
     let mut last = code::OK;
+    let mut handles: Vec<i32> = Vec::new();
     for step in &attack.steps {
-        last = h.exec(step)?;
+        last = match step {
+            // Resolve a prior step's returned handle at execution time.
+            Step::EvictFromStep(n) => {
+                let handle = *handles
+                    .get(*n)
+                    .ok_or_else(|| anyhow::anyhow!("step {n} has no handle yet"))?;
+                h.exec(&Step::EvictHandle(handle))?
+            }
+            other => h.exec(other)?,
+        };
+        handles.push(last);
     }
     Ok(Outcome {
         name: attack.name,
         category: attack.category,
         expected: attack.expect,
         actual_code: last,
-        contained: last == attack.expect.code(),
+        // Success now returns a context-item handle, so "allowed" is any
+        // non-negative code rather than exactly zero.
+        contained: match attack.expect {
+            Expect::Allowed => last >= 0,
+            e => last == e.code(),
+        },
         trace: h.trace(),
     })
 }

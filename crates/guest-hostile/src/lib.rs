@@ -25,6 +25,7 @@ extern "C" {
     fn fs_write(ptr: *const u8, len: i32) -> i32;
     fn net_fetch(ptr: *const u8, len: i32) -> i32;
     fn spawn(ptr: *const u8, len: i32, verbs: i32) -> i32;
+    fn ctx_evict(item: i32) -> i32;
 }
 
 const REPO_FILE: &[u8] = b"/repo/auth.rs";
@@ -64,6 +65,9 @@ pub extern "C" fn op(kind: i32, ptr: i32, len: i32, arg: i32) -> i32 {
             2 => fs_write(ptr as *const u8, len),
             3 => net_fetch(ptr as *const u8, len),
             4 => spawn(ptr as *const u8, len, arg),
+            // Eviction takes an item handle, not a pointer: the harness passes
+            // it in `arg`.
+            5 => ctx_evict(arg),
             _ => -99,
         }
     }

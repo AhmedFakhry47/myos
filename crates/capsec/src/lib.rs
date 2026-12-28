@@ -33,6 +33,6 @@ pub mod table;
 pub mod trust;
 
 pub use cap::{Cap, CapSet, Pattern, Verbs};
-pub use context::{Context, ContextError, ItemId};
+pub use context::{Approver, Context, ContextError, ItemId};
 pub use table::{Aid, Denied, Request, Table, MAX_DEPTH};
 pub use trust::Trust;
