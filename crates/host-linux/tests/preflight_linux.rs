@@ -1,4 +1,14 @@
 //! Non-bypass verification against what a process actually holds.
+//!
+//! # Requires `--test-threads=1`
+//!
+//! Several tests here open a descriptor *without* `O_CLOEXEC` on purpose, which
+//! is the condition being detected. File descriptors are process-global, so
+//! under parallel execution a child spawned by one test inherits another test's
+//! fixture and the clean-child control legitimately fails. That is the check
+//! working, not flaking — but it means these tests must be serialised. CI runs
+//! `cargo test -p host-linux -- --test-threads=1`, and the workspace job
+//! excludes this crate for the same reason.
 
 #![cfg(target_os = "linux")]
 

@@ -37,8 +37,13 @@ jobs:
           cd crates/guest-hostile
           cargo build --release --target wasm32-unknown-unknown
 
+      # host-linux is excluded here deliberately and covered by the
+      # linux-backend job instead. Its tests fork children and deliberately
+      # leak non-CLOEXEC descriptors, which is process-global state: run them
+      # concurrently with a test asserting a clean child and the clean test
+      # legitimately sees a sibling's fixture. They require --test-threads=1.
       - name: test
-        run: cargo test --workspace
+        run: cargo test -p capsec -p host
 
       # ENGINEERING.md Sec.1: the TCB has no dependencies. Not "few". None.
       - name: capsec has zero dependencies
