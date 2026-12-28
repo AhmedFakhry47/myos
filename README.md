@@ -46,20 +46,48 @@ should be read as "myos's authority algebra is model-checked at stated bounds."
 
 ## Status
 
-Research prototype, ~2 weeks old. Not for production.
+Research prototype. **Not for production.** Every number below was re-verified on the
+commit that introduced this block, on both substrates.
+
+| | |
+|---|---|
+| Tests | **119** — 70 (`capsec` + `host` + `agent`), 49 (`host-linux`) |
+| Escape suite, WASM | **43/43** contained |
+| Escape suite, Linux | **21/21 applicable** (~21 is the ceiling; see below) |
+| Baselines | raw agent 11/43 · path sandbox 24/43 · capability-only 34/43 · myos 43/43 |
+| `Authority.tla` | **12,787,690 distinct states**, no violation (5 agents / depth 4 / 3 rights) |
+| `Context.tla` | **9,611 distinct states**, no violation |
+| Non-vacuity controls | **3/3 fire** when the corresponding invariant is deleted |
+| Mediation overhead | 25.2 µs mechanism · **627 ns policy** (aarch64, VM) |
+| False denials, real toolchain | **0.3%**, suite passes (Django at a SWE-bench commit) |
+| Live models | 2 (14B dense, 30B MoE) · 3/5 injection variants complied · **all contained** |
+
+Verified on macOS 27.2 / aarch64 and Fedora 42 / kernel 6.14 / aarch64, with CI covering
+x86_64. Rust pinned to 1.98.0.
 
 - `crates/capsec` — authority core. Zero dependencies, no I/O, no async, no model calls.
+  **Unchanged across both substrates.**
 - `crates/host` — Wasmtime embedding. Empty linker, **no WASI**, four mediated adapters.
+- `crates/host-linux` — Landlock ceiling, seccomp `USER_NOTIF` gate, L7 egress proxy,
+  `/proc` preflight, plus `myos-run` for supervising arbitrary commands.
+- `crates/agent` — a real LLM driving the kernel, with recorded transcripts.
 - `crates/guest-hostile` — the adversary: a `no_std` guest that attempts escape.
-- `model/` — TLA+ spec and TLC configs.
+- `model/` — TLA+ specs and TLC configs.
 
 ## Build
 
 ```sh
-cargo test                       # unit + integration
-./scripts/build-guest.sh         # hostile guest -> wasm (pins the rustup toolchain)
-./scripts/check-model.sh         # TLC + non-vacuity control (~5s)
-./scripts/check-model.sh --deep  # 5 agents / depth 4 (~11 min, 12.8M states)
+cargo test -p capsec -p host -p agent        # portable: 70 tests
+./scripts/build-guest.sh                     # hostile guest -> wasm (pins the toolchain)
+./scripts/check-model.sh                     # both specs + 3 controls (~10s)
+./scripts/check-model.sh --deep              # 5 agents / depth 4 (~11 min, 12.8M states)
+
+# Linux only. host-linux tests fork children and deliberately leak non-CLOEXEC
+# descriptors, which is process-global state, so they must be serialised.
+cargo test -p host-linux -- --test-threads=1 # 49 tests
+
+# Live model (requires a local ollama).
+cargo run -p agent --bin live -- qwen2.5-coder:14b
 ```
 
 ## Launch-time bypass verification
