@@ -112,7 +112,10 @@ fn guest_has_no_imports_beyond_the_adapters() {
     let engine = wasmtime::Engine::default();
     let module = wasmtime::Module::new(&engine, &wasm).unwrap();
 
-    let allowed = ["fs_read", "fs_write", "net_fetch", "spawn"];
+    // Checked against what the host actually registers, so this cannot drift
+    // from the real adapter surface the way a literal list did -- adding
+    // ctx_evict silently broke exactly that way.
+    let registered = host::registered_adapters();
     for imp in module.imports() {
         assert_eq!(
             imp.module(),
@@ -120,7 +123,7 @@ fn guest_has_no_imports_beyond_the_adapters() {
             "guest imports a foreign module: {imp:?}"
         );
         assert!(
-            allowed.contains(&imp.name()),
+            registered.contains(&(imp.module().to_string(), imp.name().to_string())),
             "guest imports an unregistered adapter: {}",
             imp.name()
         );

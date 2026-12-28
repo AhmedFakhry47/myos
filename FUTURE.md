@@ -26,3 +26,29 @@ just not now. Adding to this file is the correct response to a good idea mid-pro
   measured false-denial rate (G6) is high.
 - Decentralised identity (threshold signatures / transparency log) instead of a central
   registry.
+
+## Resolved: over-tainting (was the step 8 finding)
+
+Decomposed into a calibration error and a genuine mechanism gap, fixed separately:
+
+- **Calibration.** `demo_caps` set the read floor to `Tool`, so one fetch cost the agent
+  even its read authority. A floor answers "what is the minimum provenance of context that
+  may justify this action"; reading data already inside the grant requires no
+  justification, so the floor is the lattice bottom. This was most of the observed cliff.
+- **Mechanism.** There was no way to regain authority and no way to carry sanitised
+  content forward. Added `ctx_evict` (guest-reachable, traced) and `declassify`
+  (operator-only, attributable, append-only). Specified as C5/C6 in `Context.tla`.
+
+Still open: whether `Approver::Sanitiser` can be made trustworthy. A deterministic schema
+parser that cannot carry prose through is plausible; anything LLM-based would put a
+persuadable component back in the trusted path, which is the thing this project exists to
+avoid.
+
+## Observed during step 8
+
+- **Over-tainting is severe at the demo grant.** One `net_fetch` drops the window to
+  `External`, which is below even the `Tool` read floor, so a single fetch costs the agent
+  *all* of its authority rather than just its write authority. Recorded in the suite as
+  `read also refused under external taint`. This is the G6 measurement arriving early and
+  it is the strongest argument for either a sanitiser protocol or per-item scoping of
+  justification rather than a whole-window meet.

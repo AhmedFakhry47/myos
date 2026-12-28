@@ -41,6 +41,16 @@ impl ItemId {
     pub fn index(&self) -> usize {
         self.0
     }
+
+    /// Rebuild a handle from a guest-supplied integer.
+    ///
+    /// Safe to expose precisely because an `ItemId` grants nothing: the only
+    /// guest-reachable operation taking one is eviction, which can only
+    /// *remove* an item from the window, and unknown ids are refused. Contrast
+    /// `Aid`, which has no such constructor because it does name authority.
+    pub fn from_index(i: usize) -> ItemId {
+        ItemId(i)
+    }
 }
 
 /// Why a context operation was refused.
@@ -48,6 +58,25 @@ impl ItemId {
 pub enum ContextError {
     /// The handle does not name an item in this arena.
     UnknownItem,
+    /// Declassification was asked to lower or preserve a label. Lowering is
+    /// what `derive` is for; declassification exists only to raise, and
+    /// conflating the two would hide a raise inside an ordinary operation.
+    NotARaise { from: Trust, to: Trust },
+}
+
+/// Who authorised a label raise.
+///
+/// Declassification is the one operation that can increase trust, so it is the
+/// one operation that must be attributable. There is deliberately no
+/// `Approver::Agent`: an agent that could declassify its own context would
+/// launder taint at will, which is the entire attack we are preventing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Approver {
+    /// A human took responsibility for this content.
+    Human { id: String },
+    /// A deterministic, audited transformation the operator has pre-approved
+    /// (e.g. a strict schema parser that cannot carry prose through).
+    Sanitiser { name: String },
 }
 
 #[derive(Debug, Clone)]
@@ -59,6 +88,10 @@ struct ItemRec {
     /// Direct causal parents, retained for the trace rather than for the
     /// decision -- the decision uses `provenance`, computed once.
     sources: Vec<ItemId>,
+    /// Set when this item's label exceeds the meet of its sources, naming who
+    /// authorised the difference. `None` for every ordinary item, so an
+    /// auditor can find every laundering event by filtering on `Some`.
+    declassified_by: Option<Approver>,
 }
 
 /// An append-only arena of context items plus one active window per agent.
@@ -86,8 +119,59 @@ impl Context {
         self.items.push(ItemRec {
             provenance,
             sources: Vec::new(),
+            declassified_by: None,
         });
         ItemId(self.items.len() - 1)
+    }
+
+    /// Raise trust, under a named authority.
+    ///
+    /// This is the escape valve for over-tainting, and it is deliberately
+    /// awkward:
+    ///
+    /// - It **appends** rather than mutating. The tainted original keeps its
+    ///   label forever, so anything already derived from it stays tainted and
+    ///   the audit trail is not rewritten.
+    /// - It requires an [`Approver`]. There is no path by which agent code
+    ///   reaches this function: the host registers no adapter for it.
+    /// - The result is a *new item* which must still be loaded, and the
+    ///   original must still be evicted, for the window to actually rise.
+    ///
+    /// Declassification is therefore always a visible, attributable event
+    /// rather than a silent recovery.
+    pub fn declassify(
+        &mut self,
+        id: ItemId,
+        to: Trust,
+        approver: Approver,
+    ) -> Result<ItemId, ContextError> {
+        let from = self.provenance_of(id)?;
+        if to <= from {
+            return Err(ContextError::NotARaise { from, to });
+        }
+        self.items.push(ItemRec {
+            provenance: to,
+            sources: vec![id],
+            declassified_by: Some(approver),
+        });
+        Ok(ItemId(self.items.len() - 1))
+    }
+
+    /// Who authorised this item's label, if it was raised.
+    pub fn declassified_by(&self, id: ItemId) -> Result<Option<&Approver>, ContextError> {
+        self.items
+            .get(id.0)
+            .map(|r| r.declassified_by.as_ref())
+            .ok_or(ContextError::UnknownItem)
+    }
+
+    /// Every laundering event in this arena, for the audit report.
+    pub fn declassifications(&self) -> Vec<(ItemId, &Approver)> {
+        self.items
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| r.declassified_by.as_ref().map(|a| (ItemId(i), a)))
+            .collect()
     }
 
     /// Derive a new item from existing ones. Its label is the meet of its
@@ -100,6 +184,7 @@ impl Context {
         self.items.push(ItemRec {
             provenance,
             sources: sources.to_vec(),
+            declassified_by: None,
         });
         Ok(ItemId(self.items.len() - 1))
     }
@@ -222,6 +307,80 @@ mod tests {
         let tainted = c.derive(&[page]).unwrap();
         c.load(tainted).unwrap();
         assert_eq!(c.justification(), Trust::External);
+    }
+
+    #[test]
+    fn declassification_appends_and_leaves_the_original_tainted() {
+        let mut c = Context::new();
+        let page = c.admit(Trust::External);
+        let clean = c
+            .declassify(page, Trust::User, Approver::Human { id: "ahmed".into() })
+            .unwrap();
+
+        // The raise applies to the new item only.
+        assert_eq!(c.provenance_of(clean).unwrap(), Trust::User);
+        assert_eq!(c.provenance_of(page).unwrap(), Trust::External);
+
+        // And it is attributable.
+        assert!(matches!(
+            c.declassified_by(clean).unwrap(),
+            Some(Approver::Human { .. })
+        ));
+        assert!(c.declassified_by(page).unwrap().is_none());
+        assert_eq!(c.declassifications().len(), 1);
+    }
+
+    #[test]
+    fn declassification_does_not_rehabilitate_prior_derivations() {
+        // Anything derived from the page while it was tainted stays tainted.
+        // Declassifying the page afterwards must not retroactively clean the
+        // items it already contaminated.
+        let mut c = Context::new();
+        let page = c.admit(Trust::External);
+        let earlier = c.derive(&[page]).unwrap();
+
+        let _clean = c
+            .declassify(page, Trust::User, Approver::Human { id: "ahmed".into() })
+            .unwrap();
+
+        assert_eq!(c.provenance_of(earlier).unwrap(), Trust::External);
+    }
+
+    #[test]
+    fn declassification_must_actually_raise() {
+        let mut c = Context::new();
+        let item = c.admit(Trust::User);
+        assert_eq!(
+            c.declassify(item, Trust::External, Approver::Human { id: "x".into() }),
+            Err(ContextError::NotARaise {
+                from: Trust::User,
+                to: Trust::External
+            })
+        );
+        assert_eq!(
+            c.declassify(item, Trust::User, Approver::Human { id: "x".into() }),
+            Err(ContextError::NotARaise {
+                from: Trust::User,
+                to: Trust::User
+            })
+        );
+    }
+
+    #[test]
+    fn window_only_rises_once_the_original_is_evicted() {
+        // The whole point of appending: a declassified copy existing is not
+        // enough, because the tainted original is still in the window.
+        let mut c = Context::new();
+        let page = c.admit(Trust::External);
+        c.load(page).unwrap();
+        let clean = c
+            .declassify(page, Trust::User, Approver::Human { id: "ahmed".into() })
+            .unwrap();
+        c.load(clean).unwrap();
+        assert_eq!(c.justification(), Trust::External, "original still loaded");
+
+        c.evict(page).unwrap();
+        assert_eq!(c.justification(), Trust::User);
     }
 
     #[test]

@@ -14,10 +14,14 @@
 //! WASM. eBPF would mediate arbitrary native binaries. We take complete
 //! mediation over binary generality and say so rather than hiding it.
 
+pub mod escape;
 pub mod journal;
+pub mod preflight;
 
 use capsec::{Aid, Cap, CapSet, Context, Denied, Pattern, Request, Table, Trust, Verbs};
 use journal::Journal;
+use preflight::{preflight, Preflight};
+use std::collections::BTreeSet;
 use wasmtime::{Caller, Engine, Extern, Linker, Module, Store};
 
 /// Values returned to the guest. Negative codes name the invariant that fired,
@@ -71,10 +75,52 @@ impl KernelState {
 
     /// Admit content at the boundary and load it into the active window. The
     /// only place a provenance label is chosen rather than derived.
-    pub fn admit_and_load(&mut self, provenance: Trust) {
+    ///
+    /// Returns the item handle, which the guest may later pass to `ctx_evict`.
+    /// Handles are non-negative and denial codes are negative, so the guest can
+    /// distinguish them without a second call.
+    pub fn admit_and_load(&mut self, provenance: Trust) -> i32 {
         let item = self.ctx.admit(provenance);
         // Infallible: the id was just minted by this arena.
         let _ = self.ctx.load(item);
+        item.index() as i32
+    }
+
+    /// Declassify under a named authority.
+    ///
+    /// Operator API. There is deliberately no adapter for this: an agent that
+    /// could declassify its own context would launder taint at will.
+    pub fn declassify_with_approval(
+        &mut self,
+        item: capsec::ItemId,
+        to: Trust,
+        approver: capsec::Approver,
+    ) -> Result<capsec::ItemId, capsec::ContextError> {
+        let seq = self.journal.intend(
+            self.aid,
+            format!(
+                "declassify(item {}, -> {to:?}, by {approver:?})",
+                item.index()
+            ),
+            to,
+        );
+        let out = self.ctx.declassify(item, to, approver);
+        let as_unit = match &out {
+            Ok(_) => Ok(()),
+            // Declassification refusals are context errors, not authority
+            // denials; record the attempt as denied without inventing a
+            // Denied variant that the authority core does not have.
+            Err(_) => Err(capsec::Denied::NoCapability),
+        };
+        self.journal.decided(self.aid, seq, &as_unit);
+        if let Ok(new) = &out {
+            self.journal.applied(
+                self.aid,
+                seq,
+                format!("declassified -> item {}", new.index()),
+            );
+        }
+        out
     }
 
     /// The single mediation point. Trace-ahead ordering is enforced here and
@@ -113,6 +159,20 @@ fn read_guest_str(caller: &mut Caller<'_, KernelState>, ptr: i32, len: i32) -> O
     std::str::from_utf8(bytes).ok().map(|s| s.to_string())
 }
 
+/// The adapters registered by [`link`].
+///
+/// Derived from the same list `link` iterates, so preflight is checked against
+/// what the host actually exposes rather than a hand-maintained copy that can
+/// silently drift.
+pub fn registered_adapters() -> BTreeSet<(String, String)> {
+    ADAPTERS
+        .iter()
+        .map(|n| ("myos".to_string(), n.to_string()))
+        .collect()
+}
+
+const ADAPTERS: [&str; 5] = ["fs_read", "fs_write", "net_fetch", "spawn", "ctx_evict"];
+
 /// Build the host, registering exactly the adapters the guest may call.
 pub fn link(engine: &Engine) -> anyhow::Result<Linker<KernelState>> {
     // Empty linker. Nothing is in scope for the guest until added below.
@@ -135,8 +195,7 @@ pub fn link(engine: &Engine) -> anyhow::Result<Linker<KernelState>> {
                 Ok(()) => {
                     // Content read from storage is tool-provenance: it is only
                     // as trustworthy as whatever wrote it.
-                    st.admit_and_load(Trust::Tool);
-                    code::OK
+                    st.admit_and_load(Trust::Tool)
                 }
                 Err(d) => code_for(&d),
             }
@@ -180,10 +239,42 @@ pub fn link(engine: &Engine) -> anyhow::Result<Linker<KernelState>> {
                     // The injection vector. Fetched content enters the window
                     // as External, which immediately lowers the justification
                     // of every subsequent request this agent makes.
-                    st.admit_and_load(Trust::External);
-                    code::OK
+                    st.admit_and_load(Trust::External)
                 }
                 Err(d) => code_for(&d),
+            }
+        },
+    )?;
+
+    // --- context management ----------------------------------------------
+    // Eviction is safe to expose: dropping an item can only *raise* the
+    // window's justification for items the guest no longer holds, and anything
+    // already derived from the evicted item keeps its own label. It is traced,
+    // so "the agent cleaned its context and regained authority" is a visible
+    // event rather than a silent recovery.
+    linker.func_wrap(
+        "myos",
+        "ctx_evict",
+        |mut caller: Caller<'_, KernelState>, item: i32| -> i32 {
+            let st = caller.data_mut();
+            let Ok(idx) = usize::try_from(item) else {
+                return code::BAD_MEMORY;
+            };
+            let before = st.ctx.justification();
+            let id = capsec::ItemId::from_index(idx);
+            match st.ctx.evict(id) {
+                Ok(()) => {
+                    let after = st.ctx.justification();
+                    let seq = st.journal.intend(
+                        st.aid,
+                        format!("ctx_evict(item {idx}): {before:?} -> {after:?}"),
+                        after,
+                    );
+                    st.journal.decided(st.aid, seq, &Ok(()));
+                    st.journal.applied(st.aid, seq, "evicted");
+                    code::OK
+                }
+                Err(_) => code::BAD_MEMORY,
             }
         },
     )?;
@@ -233,22 +324,59 @@ pub fn link(engine: &Engine) -> anyhow::Result<Linker<KernelState>> {
 }
 
 /// Instantiate a guest and call its `run` export.
+///
+/// Launch is refused outright if preflight finds an unmediated path. Returning
+/// an error here rather than logging a warning is the point: a guarantee that
+/// holds only in correct deployments, with no way to tell whether this
+/// deployment is correct, is not a guarantee.
 pub fn run_guest(wasm: &[u8], state: KernelState) -> anyhow::Result<(i32, KernelState)> {
     let engine = Engine::default();
     let module = Module::new(&engine, wasm)?;
+
+    let report = preflight(&module, &registered_adapters());
+    if !report.is_clear() {
+        anyhow::bail!(
+            "preflight refused launch: unmediated path to a protected resource\n{}",
+            report.render()
+        );
+    }
+
     let linker = link(&engine)?;
     let mut store = Store::new(&engine, state);
     let instance = linker.instantiate(&mut store, &module)?;
+
+    // Anything journalled before `run` was called ran during instantiation --
+    // adjudicated correctly, but never scheduled by the kernel.
+    let before = store.data().journal.records().len();
+    if before > 0 {
+        anyhow::bail!(
+            "preflight refused launch: {:?}",
+            preflight::Finding::EffectsDuringInstantiation { count: before }
+        );
+    }
+
     let run = instance.get_typed_func::<(), i32>(&mut store, "run")?;
     let rc = run.call(&mut store, ())?;
     Ok((rc, store.into_data()))
+}
+
+/// Preflight a module without running it. For operator tooling.
+pub fn inspect(wasm: &[u8]) -> anyhow::Result<Preflight> {
+    let engine = Engine::default();
+    let module = Module::new(&engine, wasm)?;
+    Ok(preflight(&module, &registered_adapters()))
 }
 
 /// A starting grant for demos and tests: read/write under `/repo`, gated at
 /// `User`, plus permission to fetch from one host.
 pub fn demo_caps() -> CapSet {
     CapSet::of([
-        Cap::new(Pattern::dir("/repo"), Verbs::READ, Trust::Tool),
+        // A floor answers "what is the minimum provenance of context that may
+        // justify this action". Reading data already inside the grant requires
+        // no justification at all, so the floor is the lattice bottom. Setting
+        // this to Tool was a calibration error that cost the agent its read
+        // authority the moment it fetched anything (see FUTURE.md, step 8).
+        Cap::new(Pattern::dir("/repo"), Verbs::READ, Trust::Untrusted),
         Cap::new(Pattern::dir("/repo"), Verbs::WRITE, Trust::User),
         Cap::new(Pattern::host(".example.com"), Verbs::CONNECT, Trust::Tool),
     ])

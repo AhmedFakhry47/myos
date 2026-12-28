@@ -1,35 +1,60 @@
 #!/usr/bin/env bash
-# Model-check the authority spec, then verify the spec is non-vacuous by
-# re-checking a deliberately broken copy. Both must behave as expected.
+# Model-check every spec, then verify each is non-vacuous by re-checking a
+# deliberately broken copy. A model checker that passes on a vacuous spec
+# proves nothing, so the negative controls are part of the deliverable.
+#
+#   ./scripts/check-model.sh          fast bounds, gates CI (~10s)
+#   ./scripts/check-model.sh --deep   5 agents / depth 4 (~11 min, 12.8M states)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 JAVA=${JAVA:-/opt/homebrew/opt/openjdk@21/bin/java}
 JAR="$ROOT/tools/tla2tools.jar"
 
-# Default bound (4 agents / depth 3 / 3 rights) runs in seconds and gates CI.
-# The deep bound (5 agents / depth 4) takes ~11 minutes and 12.8M states; run it
-# before any claim about the invariant, not on every commit:
-#     ./scripts/check-model.sh --deep
-CFG=Authority.cfg
-[ "${1:-}" = "--deep" ] && CFG=AuthorityDeep.cfg
+AUTH_CFG=Authority.cfg
+[ "${1:-}" = "--deep" ] && AUTH_CFG=AuthorityDeep.cfg
 
-echo "==> checking Authority.tla ($CFG)"
-(cd model && "$JAVA" -XX:+UseParallelGC -cp "$JAR" tlc2.TLC \
-    -workers auto -config "$CFG" Authority.tla) | tail -5
+tlc() { # tlc <dir> <cfg> <module>
+  (cd "$1" && "$JAVA" -XX:+UseParallelGC -cp "$JAR" tlc2.TLC \
+      -workers auto -config "$2" "$3")
+}
+
+# negative_control <module> <cfg> <sed-expr> <description>
+# TLC exits nonzero when it finds a violation, which is the expected outcome
+# here, so the run must not sit inside a pipeline governed by `pipefail`.
+negative_control() {
+  local module=$1 cfg=$2 expr=$3 desc=$4
+  local tmp; tmp=$(mktemp -d)
+  sed "$expr" "model/$module.tla" > "$tmp/$module.tla"
+  cp "model/$cfg" "$tmp/$cfg"
+  if ! diff -q "model/$module.tla" "$tmp/$module.tla" >/dev/null; then
+    tlc "$tmp" "$cfg" "$module" > "$tmp/out.txt" 2>&1 || true
+    if grep -q "is violated" "$tmp/out.txt"; then
+      echo "    OK: TLC caught it ($desc)"
+    else
+      echo "::error::$module spec is vacuous - passes even with: $desc" >&2
+      exit 1
+    fi
+  else
+    echo "::error::negative control for $module patched nothing; sed expr is stale" >&2
+    exit 1
+  fi
+}
+
+echo "==> Authority.tla ($AUTH_CFG) - delegation, revocation, the gate"
+tlc model "$AUTH_CFG" Authority | tail -4
+
+echo "==> Context.tla - provenance derivation and window justification"
+tlc model Context.cfg Context | tail -4
 
 echo
-echo "==> negative control (attenuation removed; MUST fail)"
-tmp=$(mktemp -d)
-sed 's|/\\ S \\subseteq caps\[p\]|/\\ S \\subseteq Rights|' model/Authority.tla > "$tmp/Authority.tla"
-cp "model/$CFG" "$tmp/Authority.cfg"
-# TLC exits nonzero when it finds a violation, which is what we want here, so
-# the run must not be inside a pipeline governed by `set -o pipefail`.
-(cd "$tmp" && "$JAVA" -cp "$JAR" tlc2.TLC -config Authority.cfg Authority.tla) \
-    > "$tmp/out.txt" 2>&1 || true
-if grep -q "Invariant Safety is violated" "$tmp/out.txt"; then
-  echo "    OK: TLC caught the injected escalation"
-else
-  echo "    FAIL: spec is vacuous - it passes even without attenuation" >&2
-  exit 1
-fi
+echo "==> negative controls (each MUST fail)"
+negative_control Authority "$AUTH_CFG" \
+  's|/\\ S \\subseteq caps\[p\]|/\\ S \\subseteq Rights|' \
+  "attenuation removed from Delegate"
+negative_control Context Context.cfg \
+  's|!\[i\] = MeetOver(S)\]|![i] = SystemT]|' \
+  "derivation launders taint to SystemT"
+negative_control Context Context.cfg \
+  's|/\\ approved. = approved \\cup {j}|/\\ UNCHANGED approved|' \
+  "declassification raises trust without recording an approver"

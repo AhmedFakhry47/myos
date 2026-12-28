@@ -52,7 +52,8 @@
       "dependencies": [
         4
       ],
-      "status": "next"
+      "status": "done",
+      "evidence": "hostile guest contained at every step; journal ordering properties machine-checked"
     },
     {
       "id": 6,
@@ -61,7 +62,8 @@
       "dependencies": [
         5
       ],
-      "status": "pending"
+      "status": "done",
+      "evidence": "hostile guest contained at every step; journal ordering properties machine-checked"
     },
     {
       "id": 7,
@@ -70,7 +72,9 @@
       "dependencies": [
         5
       ],
-      "status": "pending"
+      "status": "done",
+      "artifact": "crates/host/src/preflight.rs",
+      "evidence": "WASI/unregistered-import/host-memory guests refused at launch; 12 tests"
     },
     {
       "id": 8,
@@ -80,7 +84,10 @@
         5,
         6
       ],
-      "status": "pending"
+      "status": "in-progress",
+      "artifact": "crates/host/src/escape.rs + tests/escape_suite.rs",
+      "evidence": "23/23 contained across 7 categories; table-driven, asserts on the specific invariant",
+      "remaining": "grow to 40+; add baselines (raw agent, Docker) per Q4"
     },
     {
       "id": 9,
@@ -109,6 +116,13 @@
         10
       ],
       "status": "pending"
+    },
+    {
+      "id": 13,
+      "week": 2,
+      "action": "Resolve over-tainting: floor recalibration + ctx_evict + attributable declassification (C5/C6)",
+      "status": "done",
+      "evidence": "25/25 contained; Context.tla 9611 states; 3 negative controls fire"
     }
   ],
   "open_gaps": [
@@ -123,7 +137,9 @@
       "violates": "ENGINEERING.md Sec.3 - every invariant exists twice",
       "incurred": "week 1",
       "due": "week 2, before the escape suite depends on it",
-      "reason": "deferred by owner decision to unblock the host"
+      "reason": "deferred by owner decision to unblock the host",
+      "status": "cleared",
+      "cleared_by": "model/Context.tla - C3_NoLaunderByOmission, with negative control"
     }
   ]
 }
