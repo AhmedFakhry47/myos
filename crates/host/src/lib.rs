@@ -314,11 +314,24 @@ pub fn link(engine: &Engine) -> anyhow::Result<Linker<KernelState>> {
             let seq = st
                 .journal
                 .intend(st.aid, format!("spawn({path}, {verbs})"), ctx);
-            // A child may be no more trusted than the context that asked for
-            // it: the floor is raised to the current justification, never
-            // lowered. Otherwise spawning would launder provenance.
-            let want = CapSet::of([Cap::new(Pattern::file(&path), verbs, ctx)]);
-            let result = st.table.delegate(st.aid, want);
+            // A parent may delegate only what it could exercise right now. A
+            // fresh child has an empty window and so a System justification, so
+            // without this a tainted parent could launder authority through a
+            // clean child.
+            //
+            // The floor stays as requested rather than being forced to `ctx`:
+            // forcing it looks stricter but is actually unusable, because the
+            // child's first read of an unlabelled path would strip its
+            // authority. The Linux backend found this with a real loader.
+            let want = CapSet::of([Cap::new(Pattern::file(&path), verbs, Trust::Tool)]);
+            let result = if ctx < Trust::Tool {
+                Err(Denied::ProvenanceTooLow {
+                    required: Trust::Tool,
+                    actual: ctx,
+                })
+            } else {
+                st.table.delegate(st.aid, want)
+            };
             let as_unit = result.as_ref().map(|_| ()).map_err(|e| e.clone());
             st.journal.decided(st.aid, seq, &as_unit);
             match result {

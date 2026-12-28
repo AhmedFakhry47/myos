@@ -36,7 +36,7 @@
 use capsec::{CapSet, Pattern, Verbs};
 use std::ffi::CString;
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 
 // Syscall numbers are stable across architectures for these three.
 const SYS_LANDLOCK_CREATE_RULESET: libc::c_long = 444;
@@ -290,6 +290,19 @@ impl Ceiling {
         self.abi
     }
 
+    /// Hand the ruleset over as a raw descriptor, for application in a child.
+    ///
+    /// Delegation builds the ruleset in the **parent** and applies it in the
+    /// child's `pre_exec`. That ordering is deliberate: constructing a ruleset
+    /// means opening directories, which allocates, and `pre_exec` runs between
+    /// fork and exec where only async-signal-safe work is permitted. Building
+    /// here and applying there keeps the child side down to two raw syscalls.
+    pub fn into_raw_fd(self) -> RawFd {
+        let fd = self.fd.as_raw_fd();
+        std::mem::forget(self.fd);
+        fd
+    }
+
     /// Apply the ceiling to the calling process and all its descendants.
     ///
     /// Irreversible by design. After this returns there is no syscall, in this
@@ -306,4 +319,20 @@ impl Ceiling {
         }
         Ok(())
     }
+}
+
+/// Apply a previously built ruleset to the calling process.
+///
+/// # Safety
+///
+/// For use inside `pre_exec`: performs only `prctl` and one syscall, both
+/// async-signal-safe. `fd` must name a ruleset created by this process.
+pub unsafe fn restrict_self_with(fd: RawFd) -> io::Result<()> {
+    if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if libc::syscall(SYS_LANDLOCK_RESTRICT_SELF, fd, 0u32) < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }

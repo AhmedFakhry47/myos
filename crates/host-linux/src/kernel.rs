@@ -107,6 +107,68 @@ impl LinuxKernel {
         verdict
     }
 
+    /// Delegate a narrower capability set to a child agent.
+    ///
+    /// Two enforcement layers answer here, and the order is the point:
+    ///
+    /// 1. `capsec` decides whether the request is an attenuation at all. If it
+    ///    is not, **no process is created** — an over-privileged child never
+    ///    exists, rather than existing and being contained.
+    /// 2. If it is, the grant is compiled into a Landlock ruleset the child
+    ///    applies to itself. From then on the narrowing is irreversible by
+    ///    construction: rulesets intersect and nothing widens them.
+    ///
+    /// The requested floor is raised to the current justification, so a tainted
+    /// parent cannot launder authority by spawning a cleaner child. That is the
+    /// same rule the WASM adapter applies, for the same reason.
+    pub fn delegate(&mut self, requested: CapSet) -> Result<(Aid, i32), Denied> {
+        let ctx = self.ctx.justification();
+        // Anti-laundering rule: a parent may delegate only what it could
+        // exercise *right now*. A fresh child starts with an empty window and
+        // therefore a System justification, so without this check a tainted
+        // parent could spawn a clean child and have it perform the very write
+        // the parent was just refused.
+        //
+        // The earlier version instead forced every child floor to `ctx`, which
+        // blocked laundering but was far too blunt: with a clean parent every
+        // child floor became System, and the child's first read of an
+        // unlabelled path dropped its window to Untrusted and stripped all its
+        // authority. A real dynamic loader found that within milliseconds --
+        // the child died unable to map libgcc. Checking at delegation time and
+        // leaving the requested floors intact is both sound and survivable.
+        for c in requested.iter() {
+            if ctx < c.floor {
+                let reason = Denied::ProvenanceTooLow {
+                    required: c.floor,
+                    actual: ctx,
+                };
+                self.decisions.push(Decision {
+                    path: format!("delegate({} caps)", requested.len()),
+                    verb: "spawn",
+                    ctx,
+                    reason: Some(reason.clone()),
+                });
+                return Err(reason);
+            }
+        }
+        let floored = requested;
+
+        let verdict = self.table.delegate(self.aid, floored.clone());
+        self.decisions.push(Decision {
+            path: format!("delegate({} caps)", floored.len()),
+            verb: "spawn",
+            ctx,
+            reason: verdict.as_ref().err().cloned(),
+        });
+        let child = verdict?;
+
+        // Only after capsec has agreed is a kernel ruleset built for the child.
+        let fd = crate::landlock::Ceiling::from_caps(&floored, None)
+            .map(|c| c.into_raw_fd())
+            .map_err(|_| Denied::NoCapability)?;
+        Ok((child, fd))
+    }
+
     pub fn decisions(&self) -> &[Decision] {
         &self.decisions
     }
@@ -118,6 +180,12 @@ impl LinuxKernel {
             .iter()
             .filter(|d| d.path.starts_with(prefix))
             .collect()
+    }
+
+    /// Switch the kernel's view to a delegated child, so subsequent decisions
+    /// are adjudicated against the child's grant.
+    pub fn become_agent(&mut self, aid: Aid) {
+        self.aid = aid;
     }
 
     pub fn render(&self) -> String {

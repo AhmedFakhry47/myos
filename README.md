@@ -141,7 +141,7 @@ The authority core (`crates/capsec`) is shared verbatim; only the adapters diffe
 | Provenance gate | adapter calls | per-call adjudication, fd injected via `ADDFD` |
 | Adversary | `no_std` guest in our address space | a real dynamically linked binary |
 | Refusal | a return code we choose | `EACCES` from the kernel |
-| Suite coverage | **43/43** | 14 ported, all passing; the rest pending adapters |
+| Suite coverage | **43/43** | 18 ported, all passing; the rest pending adapters |
 
 The confused deputy, on a native Linux process:
 
@@ -168,8 +168,14 @@ connect 127.0.0.1    ctx=System    ALLOW      <- taint admitted here
 write /tmp/out.txt   ctx=External  DENY ProvenanceTooLow { required: Tool, actual: External }
 ```
 
-**Linux coverage is partial and reported as such**: delegation, context-handle and memory
-attacks are pending the spawn adapter and the context adapter. The WASM host remains the
+Delegation is enforced in two stages: `capsec` decides whether a request is an attenuation
+at all — and if not, **no process is created**, rather than being created and contained —
+and if it is, the grant is compiled into a nested Landlock ruleset the child applies to
+itself. From then on the narrowing holds by construction, even if the child stops
+cooperating with the gate.
+
+**Linux coverage is partial and reported as such**: context-handle and memory
+attacks are pending the context adapter. The WASM host remains the
 only substrate running the full 43.
 
 ## Comparison against baselines

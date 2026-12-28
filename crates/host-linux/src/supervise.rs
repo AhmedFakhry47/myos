@@ -81,7 +81,16 @@ pub struct Supervised {
 }
 
 /// Spawn `cmd` with `openat` routed to a user-notification listener.
-pub fn spawn(mut cmd: Command) -> io::Result<Supervised> {
+pub fn spawn(cmd: Command) -> io::Result<Supervised> {
+    spawn_with_ceiling(cmd, None)
+}
+
+/// Spawn `cmd` under a Landlock ceiling *and* the dynamic gate.
+///
+/// Both tiers are applied in `pre_exec`, ceiling first. Order matters: the
+/// ceiling must be in force before any gated syscall can occur, and once
+/// applied it cannot be widened — including by us.
+pub fn spawn_with_ceiling(mut cmd: Command, ceiling_fd: Option<RawFd>) -> io::Result<Supervised> {
     let mut sv: [RawFd; 2] = [-1, -1];
     if unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_DGRAM, 0, sv.as_mut_ptr()) } < 0 {
         return Err(io::Error::last_os_error());
@@ -93,6 +102,9 @@ pub fn spawn(mut cmd: Command) -> io::Result<Supervised> {
             // Install the filter, then hand the listener to the supervisor. If
             // either step fails the child must not exec: an unsupervised child
             // is an unmediated one.
+            if let Some(fd) = ceiling_fd {
+                crate::landlock::restrict_self_with(fd)?;
+            }
             let listener = install_openat_filter()?;
             send_fd(child_sock, listener.as_raw_fd())?;
             libc::close(child_sock);
