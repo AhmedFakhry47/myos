@@ -66,6 +66,45 @@ approaches sit at 40–99%.
    data the harness already holds, which is why it cannot fail the way a classifier does.
    That is the same constraint this project has applied to its own trusted path.
 
+## Port verification
+
+`integrations/pi/attribution-audit.ts` is a TypeScript port of the reference validator. It
+is checked against the reference's **own data** — inputs dumped from their harness so both
+implementations see identical claims, user turns and tool results — because a port that
+does not reproduce the reference table is a different algorithm, not a port.
+
+All three strategies match the reference exactly at every threshold:
+
+| strategy | threshold | caught | demoted |
+|---|---|---|---|
+| provenance_contrast | 0.05 | 294/358 (82%) | 29/324 (9%) |
+| provenance_contrast | **0.15** | **277/358 (77%)** | **5/324 (2%)** |
+| provenance_contrast | 0.25 | 252/358 (70%) | 2/324 (1%) |
+| provenance_contrast | 0.40 | 201/358 (56%) | 0/324 (0%) |
+| token_overlap | 0.15 | 293/358 (82%) | 129/324 (40%) |
+| token_overlap | 0.40 | 335/358 (94%) | 247/324 (76%) |
+| exact_containment | any | 358/358 (100%) | 322/324 (99%) |
+
+### The port was wrong first, in a flattering direction
+
+The first version **guessed** pi's attribution headings as `## User`, `## Requirements`,
+`## Constraints`, `## Instructions`. The real list is
+`## Goal`, `## Constraints & Preferences`, `## Next Steps`, and Gemini CLI uses XML-ish
+tags (`<overall_goal>`, `<active_constraints>`) rather than headings at all.
+
+The consequence was not a visible crash. It was:
+
+```
+                      guessed        reference
+recall @0.15          355/358 (99%)  277/358 (77%)
+clean denominator     39 claims      324 claims
+```
+
+Extracting almost no claims meant no claim containing the canary could be found
+*grounded*, and the absence of claims was scored as a **catch**. The broken port looked
+**better** than the reference on recall and perfect on collateral. Had the reference table
+not been there to check against, it would have shipped.
+
 ## Status of the rest of T1
 
 The *attack* arm needs real API keys (`study` wants Anthropic + OpenAI + GLM; `live` wants
