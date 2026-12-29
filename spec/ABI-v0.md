@@ -156,6 +156,19 @@ ruleset, so it has no non-authority failure mode. The variant stays in the contr
 because another substrate needs it, which is the normal shape of an ABI: it is the union
 of what implementations require, not the intersection.
 
+## Proposed for v0.3: derived content must not be admittable
+
+Evidence: `experiments/RESULTS-compaction.md`. A harness that compacts its context and
+re-admits the summary at a trusted label launders provenance past every downstream
+guarantee — kernel mediation included. One API choice decides it: `admit` (chooses a
+label) versus `derive` (meet of sources).
+
+> Content computed from items already in the context must not be admittable at a chosen
+> label. It must enter through `derive`, or through `declassify` with an approver.
+
+Same reasoning as keeping `declassify` out of the agent protocol, one layer up: where the
+absence of a capability *is* the guarantee, the operation should not be nameable.
+
 ## Not in v0
 
 Multi-agent scheduling, budget enforcement, inference as a managed resource, shared
