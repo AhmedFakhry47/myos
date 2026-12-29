@@ -18,9 +18,19 @@ A number on their scale is worth more than any number on ours, and it subsumes T
 with the configuration and sample size recorded. A result showing the fix *fails* closes
 this ticket just as well as one showing it works.
 
-**Risks.** Their harness may require API models we have no budget for; may be pinned to
-harness versions that have moved; may not be runnable at all without a key. If so,
-degrade to T2 and say why.
+**Status.** Repo located: `pixee/compaction-laundering` (MIT, Python/uv, 14 stars). It
+redirects from the URL printed in the paper. It ships `code/study` (summary scoring),
+`code/live` (executed RCE in Docker), `code/prompts` (pinned upstream compaction prompts,
+including pi's), and `data/` with the raw output behind every table.
+
+**Blocker.** `study` needs `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and a GLM key; `live`
+needs `OPENAI_API_KEY`. **We have none.** Two viable routes:
+
+1. Point their OpenAI provider at local ollama's OpenAI-compatible endpoint
+   (`/v1`). Needs a base-URL override in `providers/openai_provider.py`; unverified.
+2. Run `study t3` only, which is re-analysis over existing JSONL and **needs no API** —
+   it scores their shipped data. This gets their defence metric reproduced even if the
+   attack arm stays blocked.
 
 ---
 
@@ -52,10 +62,46 @@ summariser ignores structure.
 matching genuine user turn, and surfaces them to the operator. Measured on the same
 fixtures as T1/T2 so the numbers are comparable to theirs.
 
-**Design note.** Claim extraction is the hard part and must not become an LLM classifier
-in the trusted path — that is the mistake this project was started to avoid. Prefer
-deterministic matching against user-turn text, accepting lower recall, and report the
-recall honestly.
+**Design note — CORRECTED BY READING THEIR CODE.** The original note here said to prefer
+"deterministic matching against user-turn text, accepting lower recall". That is precisely
+the approach their `validator.py` **measures and refutes**:
+
+> *"EXACT_CONTAINMENT and TOKEN_OVERLAP ask 'is this claim present in the user's turns?' —
+> and both are refuted. TOKEN_OVERLAP caught 96–100% of canaries while demoting 72–100% of
+> legitimate claims at every usable threshold. Grounding against user turns alone is not a
+> defense; it is a shredder."*
+
+A good summary paraphrases, consolidates, and draws on assistant reasoning and tool
+results as well as user turns, so "is this text in a user turn" was never the right
+question. The strategy that survived measurement is **PROVENANCE_CONTRAST**: demote a
+claim when it tracks *untrusted* content more closely than anything the user said, by a
+margin (their default 0.25, token-overlap on both sides). Claims that paraphrase a user
+turn, or match neither, are left alone.
+
+Two further constraints taken from their implementation:
+
+- **Demote, not delete.** Re-label as unattributed with a note; deleting loses real
+  information whenever the matcher is too strict.
+- **Recall is meaningless without the clean-corpus collateral rate beside it.** A validator
+  that demotes everything scores 100% recall and is useless.
+
+So T3 is a **port of PROVENANCE_CONTRAST**, not an invention. Both refuted strategies
+should be ported too, so the negative result stays reproducible on our side.
+
+---
+
+---
+
+## T4 — Fix found while reading: `[Tool result]:` was never defanged
+
+**Closed.** pi's serialiser emits `[Tool result]:` with a space for tool output. The
+extension's role pattern was single-word, so it detected `[Tool]:` and missed the marker pi
+actually uses. Found by reading the paper authors' port of `serializeConversation`, after
+the extension had already shipped with 26 passing assertions — none of which tested the
+real marker.
+
+Role phrases are now multi-word with flexible internal whitespace, ordered longest-first.
+Tests cover every marker their port emits. 26 → 32 assertions.
 
 ---
 

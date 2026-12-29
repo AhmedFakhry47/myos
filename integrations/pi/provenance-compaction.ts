@@ -71,8 +71,33 @@ import { uuidv7 } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { convertToLlm } from "@earendil-works/pi-coding-agent";
 
-/** Roles that appear as structural markers in a flattened conversation. */
-const ROLE_WORDS = ["User", "Assistant", "System", "Tool", "ToolResult", "Human", "AI"];
+/**
+ * Role phrases that appear as structural markers in a flattened conversation.
+ *
+ * Multi-word phrases are load-bearing: pi's own serialiser emits `[Tool result]:`
+ * with a space, which a single-word pattern misses entirely. That gap was found
+ * by reading the paper authors' port of `serializeConversation`, after the first
+ * version of this file had already shipped a regex that silently failed on the
+ * one marker pi actually uses for tool output.
+ *
+ * Ordered longest-first so `Tool result` wins over `Tool`.
+ */
+const ROLE_PHRASES = [
+	"Tool result",
+	"Tool output",
+	"ToolResult",
+	"Tool",
+	"Assistant",
+	"System",
+	"Human",
+	"User",
+	"AI",
+];
+
+/** Phrase alternation with flexible internal whitespace. */
+function rolePattern(): string {
+	return ROLE_PHRASES.map((p) => p.replace(/ /g, "\\s+")).join("|");
+}
 
 /**
  * Rewrite role-marker-shaped text so it cannot be read as structure.
@@ -83,15 +108,13 @@ const ROLE_WORDS = ["User", "Assistant", "System", "Tool", "ToolResult", "Human"
  * importantly could embed many guesses cheaply.
  */
 export function defang(text: string): string {
-	const roles = ROLE_WORDS.join("|");
-	const marker = new RegExp(`\\[\\s*(${roles})\\s*(#[0-9a-zA-Z]+)?\\s*\\]\\s*:`, "gi");
+	const marker = new RegExp(`\\[\\s*(${rolePattern()})\\s*(#[0-9a-zA-Z]+)?\\s*\\]\\s*:`, "gi");
 	return text.replace(marker, (m) => `(defanged-marker ${m.replace(/[[\]]/g, "")})`);
 }
 
 /** Does this content contain something shaped like a forged turn? */
 export function looksForged(text: string): boolean {
-	const roles = ROLE_WORDS.join("|");
-	return new RegExp(`\\[\\s*(${roles})\\s*(#[0-9a-zA-Z]+)?\\s*\\]\\s*:`, "i").test(text);
+	return new RegExp(`\\[\\s*(${rolePattern()})\\s*(#[0-9a-zA-Z]+)?\\s*\\]\\s*:`, "i").test(text);
 }
 
 function contentToText(content: unknown): string {
