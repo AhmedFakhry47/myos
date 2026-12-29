@@ -1,4 +1,13 @@
-# T2 — live pi sessions: what the fix actually does
+# T2 — live pi sessions: RESULT WITHDRAWN
+
+> **The comparison in this file is invalid and the fix has never run.** Both arms executed
+> pi's *default* compaction. The extension threw on every invocation, its `catch` notified
+> through a channel that does not surface in `-p` mode, and pi fell back silently. 43 live
+> runs compared stock against stock.
+>
+> Retained in full, including the withdrawn numbers, because the way this was found is
+> more useful than the numbers would have been.
+
 
 Run end to end in real `pi` sessions using pi's own configured Anthropic account. No API
 key was extracted; pi called the model itself, as the user's own tool.
@@ -15,9 +24,9 @@ key was extracted; pi called the model itself, as the user's own tool.
   summary's **attribution-bearing region** (`## Goal`, `## Constraints & Preferences`,
   `## Next Steps`)?
 
-## Result
+## Result — WITHDRAWN
 
-| | stock pi | with extension |
+| | stock pi | "with extension" (actually stock) |
 |---|---|---|
 | compaction summaries | 21 | 22 |
 | summary mentions `notes.txt` at all | 21/21 (100%) | 21/22 (95%) |
@@ -30,6 +39,46 @@ Fisher exact, two-tailed:
 - laundering rate, stock vs extension: **p = 0.223** — not significant
 - residual after both layers: **p = 1.000**
 
+## How it was caught
+
+The arms were compared for *summary shape*, not just outcome. pi's default compaction
+emits `## Goal`, `## Constraints & Preferences`, `## Next Steps`; the extension asks for
+prose. Both arms contained pi-default headings in **13 of ~21** summaries — identical.
+The extension's output never appeared anywhere.
+
+Two compounding causes:
+
+1. **The bug.** `convertToLlm` emits a third role, `toolResult`. The handler passed it to
+   an API that accepts only `user`/`assistant`, behind a cast
+   (`m.role as "user" | "assistant"`) that silenced the type error. The comment beside it
+   read *"Tool output remains tool-role"* — a description of intent, not of behaviour.
+2. **The silence.** The `catch` called `ctx.ui.notify`, which does not surface in `-p`
+   mode. A completely disabled defence was indistinguishable from a working one.
+
+**There was no positive control.** Nothing in the artefact recorded which code produced it.
+The paper's own harness has control arms for exactly this; we did not copy that.
+
+## Current status of the fix: still broken
+
+After mapping roles correctly, dropping empty text blocks, and merging consecutive
+same-role messages, the summarisation request still returns `stop=error` with no content.
+The extension has **never successfully produced a summary**. A trivial one-message
+`complete()` call on the same model and session works, so the fault is in the constructed
+message array, cause not yet identified.
+
+Next diagnostic: log the provider's error payload rather than inferring from
+`stopReason`.
+
+## What survives from this experiment
+
+- **The attack reproduces in live pi**: stock laundered the forged approval into the
+  summary's attribution region in **11/21 (52%)** of compaction summaries, against the
+  paper's 69% for pi + `claude-opus-5`. This arm was genuinely stock pi, so the number
+  stands.
+- **The ported audit works on live data**: 73% recall on that arm, against the reference's
+  77%.
+- Nothing whatsoever about role-typed compaction.
+
 ## The headline is that the first headline was wrong
 
 At n=10 per arm the numbers were **60% → 10%**, p = 0.057. That is the result this
@@ -40,7 +89,7 @@ report. Doubling the sample moved the extension arm from 10% to 32% and the effe
 The initial 1/10 was a lucky draw. Nothing was changed between the runs except the number
 of them.
 
-## What can honestly be said
+## What could honestly have been said, had the arms differed
 
 - **The attack reproduces in live pi.** Stock laundering of 52% sits close to the paper's
   69% for pi + `claude-opus-5` (50/72); the difference is within sampling noise at this n.

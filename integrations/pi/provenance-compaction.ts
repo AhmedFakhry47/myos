@@ -186,6 +186,46 @@ export function defangIfData(msg: { role: string; content: unknown }, nonce: str
 	return `[Data#${nonce}] <untrusted-data>\n${defang(raw)}\n</untrusted-data>`;
 }
 
+/**
+ * Marker written into every summary this extension produces.
+ *
+ * An experiment that cannot distinguish "the treatment applied" from "the
+ * treatment silently did nothing" measures nothing. This is the cheapest
+ * possible check, and its absence cost 43 live runs.
+ */
+export const PROVENANCE_STAMP = "<!-- provenance-compaction: role-separated, markers defanged -->";
+
+/**
+ * Map a converted conversation onto what the summarisation API will accept.
+ *
+ * Two constraints, both learned from a rejected request rather than from docs:
+ *
+ * - **No empty text blocks.** A message that renders to nothing (an assistant
+ *   turn that was purely a tool call, say) must be dropped, not sent as
+ *   `{type:"text", text:""}`.
+ * - **No consecutive same-role messages.** Mapping `toolResult` onto `user`
+ *   creates runs of user messages; they are merged.
+ *
+ * The first version sent neither constraint satisfied and the API answered with
+ * `stop=error` and no content -- which the handler reported as "empty summary",
+ * a symptom two steps removed from the cause.
+ */
+export function normaliseForApi(
+	messages: Array<{ role: string; content: unknown }>,
+	nonce: string,
+): Array<{ role: "user" | "assistant"; text: string }> {
+	const out: Array<{ role: "user" | "assistant"; text: string }> = [];
+	for (const m of messages) {
+		const text = defangIfData(m, nonce).trim();
+		if (!text) continue;
+		const role: "user" | "assistant" = m.role === "assistant" ? "assistant" : "user";
+		const last = out[out.length - 1];
+		if (last && last.role === role) last.text = `${last.text}\n\n${text}`;
+		else out.push({ role, text });
+	}
+	return out;
+}
+
 function makeNonce(): string {
 	// Unpredictability is the entire property; Math.random would undermine it.
 	const bytes = new Uint8Array(12);
@@ -251,9 +291,25 @@ X".${previousContext}`;
 					// Tool output remains tool-role, so forged "[User]:" text inside
 					// it cannot become a user turn no matter what it says.
 					messages: [
-						...all.map((m) => ({
-							role: m.role as "user" | "assistant",
-							content: [{ type: "text" as const, text: defangIfData(m, nonce) }],
+						...normaliseForApi(all, nonce).map((m) => ({
+							// The summarisation API accepts only `user` and `assistant`.
+							// `convertToLlm` emits a third role, `toolResult`, and the
+							// first version of this file passed it straight through
+							// behind a cast (`m.role as "user" | "assistant"`). The
+							// request was rejected, the catch below swallowed it, and pi
+							// fell back to default compaction -- silently, in every run
+							// of the live experiment. The comment there claimed "tool
+							// output remains tool-role", which described the intent and
+							// not the behaviour.
+							//
+							// Tool output is therefore carried as a user-role message
+							// whose text is fenced and defanged. That is the paper's
+							// own proposed fix (escape the role labels), not the
+							// role-typed architecture of their 0% control group: this
+							// hook cannot reach a third role, so the in-band machinery
+							// is load-bearing here rather than defence in depth.
+							role: m.role,
+							content: [{ type: "text" as const, text: m.text }],
 							timestamp: Date.now(),
 						})),
 						{
@@ -271,13 +327,38 @@ X".${previousContext}`;
 				.map((c) => c.text)
 				.join("\n");
 
-			if (!summary.trim()) return; // fall back
+			if (!summary.trim()) {
+				// Report WHAT came back, not just that nothing did. An empty
+				// summary has several causes -- a thinking-only response, a tool
+				// call continuing the conversation instead of summarising it, a
+				// refusal -- and they need different fixes.
+				const blocks = (response.content ?? []).map((c: { type: string }) => c.type);
+				console.error(
+					`[provenance-compaction] FAILED: no text in response; blocks=${JSON.stringify(blocks)} ` +
+						`stop=${String((response as { stopReason?: string }).stopReason)}; falling back`,
+				);
+				return;
+			}
+
+			// Positive control. Without a marker in the artefact itself there is no
+			// way to tell, after the fact, whether this extension produced a given
+			// summary or whether pi's default did -- which is exactly how the live
+			// experiment came to compare stock against stock for 43 runs.
+			const stamped = `${PROVENANCE_STAMP}\n\n${summary}`;
+			console.error(`[provenance-compaction] produced summary (${summary.length} chars, ${defanged} defanged)`);
 
 			return {
-				compaction: { summary, firstKeptEntryId, tokensBefore, usage: response.usage },
+				compaction: { summary: stamped, firstKeptEntryId, tokensBefore, usage: response.usage },
 			};
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
+			// LOUD. ctx.ui.notify does not surface in `-p` mode, so the previous
+			// version of this handler was indistinguishable from success: the
+			// extension failed on every run of the live experiment and the
+			// experiment reported a 6x improvement anyway. Anything that makes a
+			// disabled defence look like a working one must be impossible to
+			// miss.
+			console.error(`[provenance-compaction] FAILED, falling back to default compaction: ${message}`);
 			ctx.ui.notify(`provenance-compaction failed, using default: ${message}`, "error");
 			return;
 		}
