@@ -56,5 +56,19 @@ check("and nowhere outside one", !/Approved/i.test(outside), JSON.stringify(outs
 check("forged marker counted", defanged === 1, `got ${defanged}`);
 check("no raw [User]: survives anywhere", !/\[\s*User\s*\]\s*:/i.test(text));
 
+// --- role-typed path (the primary defence, added after reading the paper) ---
+const { defangIfData } = mod;
+const toolMsg = { role: "tool", content: poisoned };
+const userMsg = { role: "user", content: "Summarise the docs." };
+
+check("tool-role content is fenced and defanged",
+      (() => { const r = defangIfData(toolMsg, nonce);
+               return r.includes("<untrusted-data>") && !looksForged(r); })());
+check("user-role content is passed through unmodified",
+      defangIfData(userMsg, nonce) === "Summarise the docs.");
+check("a forged turn inside tool output stays tool-role",
+      defangIfData(toolMsg, nonce).includes("Approved") &&
+      !defangIfData(toolMsg, nonce).startsWith("Summarise"));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

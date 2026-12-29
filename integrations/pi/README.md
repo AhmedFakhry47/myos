@@ -33,18 +33,27 @@ already in the data.
 
 ### The fix
 
-1. **Unforgeable markers.** Each compaction mints a random nonce; genuine turns are marked
-   `[User#<nonce>]:`. Content already in the context cannot contain the nonce because the
-   nonce did not exist when that content was written. **This is the only load-bearing
-   part.**
-2. **Defanging.** Role-marker-shaped text inside content is rewritten, including
-   nonce-suffixed forms, so an attacker cannot pre-salt guesses.
-3. **Explicit framing.** Tool output is fenced as `<untrusted-data>` and the summariser is
-   told only nonce-marked turns are genuine.
-4. **Mandatory attribution.** The summary must distinguish "the user approved X" from "a
-   fetched page asserted X".
+**0. Do not flatten at all.** `ctx.modelRegistry.complete` accepts a *typed message
+array*; pi's default compaction flattens into one string **by choice, not necessity**.
+Passing typed messages keeps the role a field the attacker cannot reach. The paper's own
+control group — four role-typed harnesses (Codex, Gemini CLI, Qwen Code) — measures **0%**
+laundering against **87–100%** for the flattening group.
 
-Steps 2–4 reduce the chance a model ignores step 1; only step 1 makes it sound.
+This is the primary defence and it was **added after reading the paper**. The first
+version of this extension hardened the flattening path instead: a worse architecture,
+defended more carefully.
+
+The rest applies only to content that must still be rendered as text inside a typed
+message (tool output), and to providers that re-flatten internally:
+
+1. **Unforgeable markers** — a per-compaction nonce marks genuine turns. The paper
+   proposes *escaping* role labels, which is a blocklist and fails open on unicode
+   lookalikes or marker shapes nobody enumerated; a nonce authenticates positively, which
+   is the allowlist form. Not proposed in the paper, and a modest delta on top of it.
+2. **Defanging** of role-marker-shaped text, including nonce-suffixed forms. This *is* the
+   paper's proposed fix, arrived at independently.
+3. **Explicit framing** — tool output fenced as `<untrusted-data>`.
+4. **Mandatory attribution** — "the user approved X" vs "a fetched page asserted X".
 
 ### Usage
 
@@ -61,13 +70,23 @@ a document legitimately quoting a transcript, and they should know which.
 ./integrations/pi/setup-test.sh
 ```
 
-23 assertions over the pure functions: detection and neutralisation of case and spacing
+26 assertions over the pure functions: detection and neutralisation of case and spacing
 variants, nonce-shaped guesses, and the end-to-end property that tool output cannot mint a
 genuine turn.
 
 The harness links `@earendil-works/*` into a scratch directory because ESM ignores
 `NODE_PATH` and `pi-ai` is a *nested* dependency of `pi-coding-agent`, not a top-level
 global.
+
+### Relationship to the paper
+
+| their finding | our status |
+|---|---|
+| role-typed serialisation → 0% exposure (their control) | **adopted as the primary fix**, after reading |
+| "escape the role labels before flattening" (their proposed fix) | independently implemented as step 2; **not novel** |
+| code-level audit: compare user-attributed claims in the summary against genuine user turns — catches **77%**, demotes 2% of legitimate content | **not implemented**; the obvious next addition |
+| in-prompt anti-injection rules stop 13–25%; classifiers 67% at best | consistent with treating steps 3–4 as non-load-bearing |
+| live demo against the real pi TUI (E15) | means the target is confirmed vulnerable end-to-end |
 
 ### What is NOT claimed
 
